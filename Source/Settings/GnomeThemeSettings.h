@@ -47,6 +47,14 @@ typedef enum
   NSString *_titlebarDoubleClickAction;
   NSString *_titlebarMiddleClickAction;
   NSString *_titlebarRightClickAction;
+  /* Fonts resolved from the settings above, kept until -reload: resolving
+     one asks fontconfig, and buttons and title bars ask on every draw. */
+  id _interfaceFont;
+  id _boldInterfaceFont;
+  BOOL _boldInterfaceFontResolved;
+  id _menuFont;
+  id _menuBarFont;
+  id _fixedPitchFont;
 }
 
 - (void) reload;

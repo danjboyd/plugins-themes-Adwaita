@@ -271,6 +271,7 @@ GnomeThemeResolveFont(NSString *preferredName,
 
 @interface GnomeThemeSettings (Private)
 - (void) reloadWindowManagerPreferences;
+- (void) dropResolvedFonts;
 @end
 
 @implementation GnomeThemeSettings
@@ -295,6 +296,7 @@ GnomeThemeResolveFont(NSString *preferredName,
   RELEASE (_titlebarDoubleClickAction);
   RELEASE (_titlebarMiddleClickAction);
   RELEASE (_titlebarRightClickAction);
+  [self dropResolvedFonts];
   [super dealloc];
 }
 
@@ -524,8 +526,19 @@ GnomeThemeResolveFont(NSString *preferredName,
   _overlayScrolling = overlayScrolling;
   _fontHintStyle = fontHintStyle;
   _textScalingFactor = textScalingFactor;
+  [self dropResolvedFonts];
 
   [self reloadWindowManagerPreferences];
+}
+
+- (void) dropResolvedFonts
+{
+  DESTROY (_interfaceFont);
+  DESTROY (_boldInterfaceFont);
+  _boldInterfaceFontResolved = NO;
+  DESTROY (_menuFont);
+  DESTROY (_menuBarFont);
+  DESTROY (_fixedPitchFont);
 }
 
 /* The window buttons' order and the title bar double-click action, which
@@ -683,17 +696,24 @@ GnomeThemeResolveFont(NSString *preferredName,
 
 - (NSFont *) interfaceFont
 {
-  NSArray *fallbacks = [NSArray arrayWithObjects:
+  NSArray *fallbacks;
+
+  if (_interfaceFont != nil)
+    {
+      return _interfaceFont;
+    }
+  fallbacks = [NSArray arrayWithObjects:
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
     @"Liberation Sans",
     nil];
 
-  return GnomeThemeResolveFont (_interfaceFontName,
-                                _interfaceFontSize,
-                                fallbacks,
-                                NO);
+  ASSIGN (_interfaceFont, GnomeThemeResolveFont (_interfaceFontName,
+                                                 _interfaceFontSize,
+                                                 fallbacks,
+                                                 NO));
+  return _interfaceFont;
 }
 
 /* The bold face of the interface font, or nil when its family has none (the
@@ -703,54 +723,81 @@ GnomeThemeResolveFont(NSString *preferredName,
 - (NSFont *) boldInterfaceFont
 {
   NSFontManager *fontManager = [NSFontManager sharedFontManager];
-  NSFont *font = [self interfaceFont];
+  NSFont *font = nil;
   NSFont *boldFont = nil;
 
+  if (_boldInterfaceFontResolved)
+    {
+      return _boldInterfaceFont;
+    }
+  font = [self interfaceFont];
   if (font == nil || fontManager == nil)
     {
       return nil;
     }
   boldFont = [fontManager convertFont: font toHaveTrait: NSBoldFontMask];
-  if (boldFont == nil || ([fontManager traitsOfFont: boldFont] & NSBoldFontMask) == 0)
+  if (boldFont != nil && ([fontManager traitsOfFont: boldFont] & NSBoldFontMask) == 0)
     {
-      return nil;
+      boldFont = nil;
     }
-  return boldFont;
+  ASSIGN (_boldInterfaceFont, boldFont);
+  _boldInterfaceFontResolved = YES;
+  return _boldInterfaceFont;
 }
 
 - (NSFont *) menuFont
 {
-  NSArray *fallbacks = [NSArray arrayWithObjects:
+  NSArray *fallbacks;
+
+  if (_menuFont != nil)
+    {
+      return _menuFont;
+    }
+  fallbacks = [NSArray arrayWithObjects:
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
     @"Liberation Sans",
     nil];
 
-  return GnomeThemeResolveFont (_interfaceFontName,
-                                _interfaceFontSize + 0.75,
-                                fallbacks,
-                                NO);
+  ASSIGN (_menuFont, GnomeThemeResolveFont (_interfaceFontName,
+                                     _interfaceFontSize + 0.75,
+                                     fallbacks,
+                                     NO));
+  return _menuFont;
 }
 
 - (NSFont *) menuBarFont
 {
-  NSArray *fallbacks = [NSArray arrayWithObjects:
+  NSArray *fallbacks;
+
+  if (_menuBarFont != nil)
+    {
+      return _menuBarFont;
+    }
+  fallbacks = [NSArray arrayWithObjects:
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
     @"Liberation Sans",
     nil];
 
-  return GnomeThemeResolveFont (_interfaceFontName,
-                                _interfaceFontSize + 1.0,
-                                fallbacks,
-                                NO);
+  ASSIGN (_menuBarFont, GnomeThemeResolveFont (_interfaceFontName,
+                                     _interfaceFontSize + 1.0,
+                                     fallbacks,
+                                     NO));
+  return _menuBarFont;
 }
 
 - (NSFont *) fixedPitchFont
 {
-  NSArray *fallbacks = [NSArray arrayWithObjects:
+  NSArray *fallbacks;
+
+  if (_fixedPitchFont != nil)
+    {
+      return _fixedPitchFont;
+    }
+  fallbacks = [NSArray arrayWithObjects:
     @"Cantarell Mono",
     @"Noto Sans Mono",
     @"DejaVu Sans Mono",
@@ -758,10 +805,11 @@ GnomeThemeResolveFont(NSString *preferredName,
     @"Courier",
     nil];
 
-  return GnomeThemeResolveFont (_monospaceFontName,
-                                _monospaceFontSize,
-                                fallbacks,
-                                YES);
+  ASSIGN (_fixedPitchFont, GnomeThemeResolveFont (_monospaceFontName,
+                                     _monospaceFontSize,
+                                     fallbacks,
+                                     YES));
+  return _fixedPitchFont;
 }
 
 @end
