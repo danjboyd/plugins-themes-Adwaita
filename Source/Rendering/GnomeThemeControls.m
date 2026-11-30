@@ -1594,8 +1594,31 @@ GnomeThemeEmphasizedFont(NSFont *font, NSCell *cell, NSView *controlView)
     {
       return font;
     }
-  boldFont = [fontManager convertFont: font toHaveTrait: NSBoldFontMask];
-  return (boldFont != nil) ? boldFont : font;
+  /* Converting asks fontconfig, and every button draw (and every size
+     query) gets here, almost always with the same few fonts. */
+  {
+    static NSMutableDictionary *boldFonts = nil;
+
+    if (boldFonts == nil)
+      {
+        boldFonts = [[NSMutableDictionary alloc] init];
+      }
+    boldFont = [boldFonts objectForKey: font];
+    if (boldFont == nil)
+      {
+        boldFont = [fontManager convertFont: font toHaveTrait: NSBoldFontMask];
+        if (boldFont == nil)
+          {
+            boldFont = font;
+          }
+        if ([boldFonts count] >= 64)
+          {
+            [boldFonts removeAllObjects];
+          }
+        [boldFonts setObject: boldFont forKey: font];
+      }
+  }
+  return boldFont;
 }
 
 static void
