@@ -228,6 +228,33 @@ GnomeThemeOverlayStateFor(NSScrollView *scrollView, BOOL create)
 
 @end
 
+/* An overlay slider (and, under the pointer or dragged, its trough), at
+   alpha: libadwaita's scrollbar.overlay-indicator. */
+static void
+GnomeThemeDrawOverlaySlider(NSRect slider, NSRect trough, CGFloat thickness,
+  BOOL hovering, BOOL dragging, CGFloat alpha)
+{
+  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  if (alpha <= 0.0 || text == nil)
+    {
+      return;
+    }
+  if (hovering || dragging)
+    {
+      [[text colorWithAlphaComponent: [text alphaComponent] * 0.10 * alpha] set];
+      [[NSBezierPath bezierPathWithRoundedRect: trough xRadius: thickness / 2.0 yRadius: thickness / 2.0] fill];
+    }
+  /* The text colour at 20% (40% under the pointer, 60% dragged), with a
+     faint dark outline so it shows over any content. */
+  [[text colorWithAlphaComponent: [text alphaComponent] * (dragging ? 0.6 : hovering ? 0.4 : 0.2) * alpha] set];
+  [[NSBezierPath bezierPathWithRoundedRect: slider xRadius: thickness / 2.0 yRadius: thickness / 2.0] fill];
+  [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.5 * (hovering || dragging ? 0.6 : 0.35) * alpha] set];
+  [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect (slider, -0.5, -0.5)
+                                   xRadius: thickness / 2.0 + 0.5
+                                   yRadius: thickness / 2.0 + 0.5] stroke];
+}
+
 /* The scroller's slider (and, under the pointer, its trough), at the
    state's opacity. */
 static void
@@ -240,13 +267,12 @@ GnomeThemeDrawOverlayScroller(NSScroller *scroller, GnomeThemeOverlayState *stat
   CGFloat alpha = state != nil ? state->alpha : 0.0;
   CGFloat thickness = hovering || dragging ? 8.0 : 3.0;
   CGFloat edge = hovering || dragging ? 3.0 : 4.0;
-  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   NSRect knob = [scroller rectForPart: NSScrollerKnob];
   NSRect slot = [scroller rectForPart: NSScrollerKnobSlot];
   NSRect slider, trough;
   CGFloat inset = 2.0;
 
-  if (alpha <= 0.0 || [scroller knobProportion] >= 0.999 || [scroller isEnabled] == NO || text == nil)
+  if (alpha <= 0.0 || [scroller knobProportion] >= 0.999 || [scroller isEnabled] == NO)
     {
       return;
     }
@@ -264,19 +290,7 @@ GnomeThemeDrawOverlayScroller(NSScroller *scroller, GnomeThemeOverlayState *stat
       slider = NSMakeRect (x, NSMinY (knob) + inset, thickness, MAX (0.0, NSHeight (knob) - 2.0 * inset));
       trough = NSMakeRect (x, NSMinY (slot) + inset, thickness, MAX (0.0, NSHeight (slot) - 2.0 * inset));
     }
-  if (hovering || dragging)
-    {
-      [[text colorWithAlphaComponent: [text alphaComponent] * 0.10 * alpha] set];
-      [[NSBezierPath bezierPathWithRoundedRect: trough xRadius: thickness / 2.0 yRadius: thickness / 2.0] fill];
-    }
-  /* The text colour at 20% (40% under the pointer, 60% dragged), with a
-     faint dark outline so it shows over any content. */
-  [[text colorWithAlphaComponent: [text alphaComponent] * (dragging ? 0.6 : hovering ? 0.4 : 0.2) * alpha] set];
-  [[NSBezierPath bezierPathWithRoundedRect: slider xRadius: thickness / 2.0 yRadius: thickness / 2.0] fill];
-  [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.5 * (hovering || dragging ? 0.6 : 0.35) * alpha] set];
-  [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect (slider, -0.5, -0.5)
-                                   xRadius: thickness / 2.0 + 0.5
-                                   yRadius: thickness / 2.0 + 0.5] stroke];
+  GnomeThemeDrawOverlaySlider (slider, trough, thickness, hovering, dragging, alpha);
 }
 
 /* Tracking rects on the scrollers' strips (whose presses the scrollers
@@ -395,6 +409,27 @@ GnomeThemeQuietOriginalTile(NSScrollView *scrollView, GnomeThemeOverlayState *st
 }
 
 @implementation GnomeTheme (OverlayScrollers)
+
+/* The scroller of a menu too tall for its screen (libs-gui with menu
+   scrolling, plugins-themes-Adwaita csd12): GTK 4 puts a popover menu's
+   items in a scrolled window, whose overlay scrollbar shows while there is
+   more to scroll. It's shown for as long as the menu is cut, wider under
+   the pointer, whatever GNOME's overlay-scrolling says (a menu has no room
+   for a classic scrollbar beside its items). */
+- (void) drawScrollerForMenuView: (NSMenuView *)menuView
+                            knob: (NSRect)knob
+                           track: (NSRect)track
+                     highlighted: (BOOL)highlighted
+{
+  CGFloat thickness = highlighted ? 8.0 : 3.0;
+  CGFloat edge = highlighted ? 3.0 : 4.0;
+  CGFloat x = NSMaxX (track) - edge - thickness;
+  CGFloat inset = 2.0;
+  NSRect slider = NSMakeRect (x, NSMinY (knob) + inset, thickness, MAX (0.0, NSHeight (knob) - 2.0 * inset));
+  NSRect trough = NSMakeRect (x, NSMinY (track) + inset, thickness, MAX (0.0, NSHeight (track) - 2.0 * inset));
+
+  GnomeThemeDrawOverlaySlider (slider, trough, thickness, highlighted, NO, 1.0);
+}
 
 - (void) _overrideNSScrollViewMethod_tile
 {
