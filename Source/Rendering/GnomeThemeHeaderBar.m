@@ -1008,6 +1008,8 @@ GnomeThemeIsCurrent (void)
   NSView *subview;
   NSRect widest = NSZeroRect;
   CGFloat itemsEnd = *minX;
+  NSMutableArray *frames = [NSMutableArray array];
+  NSValue *value;
 
   if ([self holdsToolbarInBar] == NO)
     {
@@ -1038,12 +1040,33 @@ GnomeThemeIsCurrent (void)
       else
         {
           itemsEnd = MAX (itemsEnd, NSMaxX (frame) + GnomeThemeHeaderBarTitleSpacing);
+          [frames addObject: [NSValue valueWithRect: frame]];
         }
     }
   if (NSWidth (widest) > 0.0)
     {
+      /* The title has the gap between the items on either side of its
+         space, not only the space: GnomeThemeHeaderBarGiveTitleRoom makes
+         the space as narrow as libs-gui counts what's left (view items
+         count wider than they're laid out) and ends the items after it at
+         the bar's end, so the space can stop well short of them (a long
+         compose title was cut 56pt early in gnustep-mail-ai). */
       *minX = MAX (*minX, NSMinX (widest));
-      *maxX = MIN (*maxX, NSMaxX (widest));
+      *maxX = MIN (*maxX, NSMaxX ([self convertRect: [toolbarView bounds] fromView: toolbarView]));
+      enumerator = [frames objectEnumerator];
+      while ((value = [enumerator nextObject]) != nil)
+        {
+          NSRect frame = [value rectValue];
+
+          if (NSMidX (frame) < NSMidX (widest))
+            {
+              *minX = MAX (*minX, NSMaxX (frame));
+            }
+          else
+            {
+              *maxX = MIN (*maxX, NSMinX (frame));
+            }
+        }
     }
   else
     {
