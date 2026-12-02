@@ -2410,7 +2410,11 @@ GnomeThemeHeaderBarGiveTitleRoom(NSView *toolbarView)
      view counts with libs-gui's insets, wider than the theme lays it out
      (-_takeInAccountFlexibleSpaces in GnomeThemeControls.m); giving the
      title what they really leave pushed the last item into the » menu at
-     any width (ScreenshotTool's Copy). */
+     any width (ScreenshotTool's Copy). One laid out wider than it
+     counts (a view item libs-gui stretched towards its maxSize, as
+     gnustep-mail-ai's search field) counts as wide as it is: counted at
+     its minSize, it pushed the items after the title past the bar's end,
+     under the ☰ and the window buttons. */
   keep = GnomeThemeToolbarKeptItems (toolbarView, &fromEnd);
   if ([keep containsIndex: titleIndex] == NO)
     {
@@ -2425,7 +2429,8 @@ GnomeThemeHeaderBarGiveTitleRoom(NSView *toolbarView)
         }
       if (item != titleSpace)
         {
-          others += GnomeThemeToolbarItemCountedWidth (item, 0.0);
+          others += MAX (GnomeThemeToolbarItemCountedWidth (item, 0.0),
+                         NSWidth ([[item _backView] frame]));
         }
       if (i > titleIndex)
         {
