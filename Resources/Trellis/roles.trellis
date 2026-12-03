@@ -81,10 +81,10 @@
   /* An entry row: a flat row. Inside a group or row-list the boxed list
      draws round it and between rows; a run of bare entry rows (Mail's
      compose) is separated by its container, or the app's own rules. */
-  .adw-entry-row { align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; }
-  /* A fixed 100px label column, so the fields of a group line up
-     (Trellis has no shared column across rows). */
-  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; width: 100px; }
+  .adw-entry-row { align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; }
+  /* Trellis gives a group's tr-entry-row-label labels the widest one's
+     width, so the fields line up. */
+  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
 
@@ -222,7 +222,7 @@
 <component name="entry-row" description="A labelled field (a field, tokens or textarea child)">
   <prop name="label" type="string" default=""/>
   <row class="adw-entry-row">
-    <label class="adw-entry-row-label">{label}</label>
+    <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
     <column class="adw-entry-row-field"><slot/></column>
     <row class="adw-entry-row-end"><slot name="end"/></row>
   </row>
