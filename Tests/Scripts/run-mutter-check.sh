@@ -310,7 +310,7 @@ if [ "$SHADOW" = YES ]; then
   "${DEMO_ENV[@]}" LD_LIBRARY_PATH="$MUTTER_CHECK_GUI:${LD_LIBRARY_PATH:-}" \
     "$DEMO" -GSTheme "$THEME" -GSBackend libgnustep-backshadow -ThemeDemoLogFrames YES \
     -GnomeThemeMenuStyle menubar -NSMenuInterfaceStyle NSWindows95InterfaceStyle \
-    -ThemeDemoCommandFIFO "$WORK/commands" >"$WORK/demo.log" 2>&1 &
+    -ThemeDemoCommandFIFO "$WORK/commands" ${MUTTER_CHECK_DEMO_ARGS:-} >"$WORK/demo.log" 2>&1 &
 else
   grep -v '^GNUSTEP_USER_DEFAULTS_DIR=' "${GNUSTEP_CONFIG_FILE:-/etc/GNUstep/GNUstep.conf}" \
     >"$WORK/GNUstep.conf"
@@ -687,6 +687,24 @@ if [ "$MARGIN" = YES ]; then
     report PASS "$NAME-restored-shadow" "$DETAIL"
   else
     report FAIL "$NAME-restored-shadow" "$DETAIL"
+  fi
+
+  # -setContentSize: on the open window (an app sizing it to its content)
+  # keeps the shadow margin and the rounded corners.
+  read -r VX VY VW VH <<<"$(visible)"
+  echo "content-size $((VW + 40)) $((VH - 60))" >"$WORK/commands"
+  sleep 2
+  EXTENTS="$(extents)"
+  read -r VX VY VW VH <<<"$(visible)"
+  NEAR="$(pixel $((VX + VW + 3)) $((VY + VH / 2)))"
+  FAR="$(pixel $((VX + VW + 40)) $((VY + VH / 2)))"
+  CORNER="$(pixel "$VX" "$VY")"
+  EDGE="$(pixel $((VX + 40)) "$VY")"
+  DETAIL="${VW}x${VH}, frame extents $EXTENTS; r+g+b 3px out $NEAR, 40px out $FAR; top left corner $CORNER, top edge $EDGE"
+  if [ "$EXTENTS" = "30 30 24 36" ] && [ "$NEAR" -le $((FAR - 20)) ] && [ "$CORNER" -le 600 ] && [ "$EDGE" -ge 700 ]; then
+    report PASS "$NAME-content-size-shadow" "$DETAIL"
+  else
+    report FAIL "$NAME-content-size-shadow" "$DETAIL"
   fi
 fi
 
