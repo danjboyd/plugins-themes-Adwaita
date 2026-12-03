@@ -12,7 +12,8 @@
 <components roles-version="1"
             header-order="close, secondary, flat, flexible-space, search, end, undo, destructive, primary"
             dialog-order="close, secondary, flat, undo, destructive, primary"
-            toast-placement="bottom">
+            toast-placement="bottom"
+            form-actions-placement="header">
 
 <!-- libadwaita's button styles: .suggested-action, .destructive-action,
      .flat and .pill. Secondary and close buttons are the theme's plain
@@ -170,6 +171,21 @@
   .adw-empty-state-title { font-size: var(--tr-title-font-size); font-weight: bold; }
   .adw-empty-state-text { color: -tr-system(dimTextColor, GrayText); text-align: center; }
   .adw-empty-state-actions { gap: 12px; margin-top: 12px; }
+  /* AdwStatusPage at the top of a page (compact="yes"): it doesn't fill
+     the page; the icon, a title-2 heading and a dim line. */
+  .adw-empty-state-compact-yes { flex-grow: 0; gap: 6px; padding: 4px 12px 12px 12px; }
+  .adw-empty-state-compact-yes .adw-empty-state-title { font-size: 20px; }
+
+  /* AdwClamp: content centred at 520px at most, 12px from the edges. */
+  .adw-page { flex-grow: 1; align-items: center; padding: 24px 12px 30px 12px; }
+  .adw-page-body { width: 100%; max-width: 520px; gap: 24px; }
+
+  .adw-form-actions { align-items: center; gap: 12px; padding: 12px; }
+  .adw-form-actions-hint { flex-grow: 1; flex-shrink: 1; min-width: 0; align-items: center; gap: 6px; }
+  .adw-form-actions-buttons { align-items: center; gap: 12px; flex-shrink: 0; }
+
+  /* The captions Trellis moves under a group's boxed list. */
+  .adw-group-footer { gap: 2px; margin-top: 6px; }
   /* AdwAlertDialog: 372px wide (300 at least), 24px in, 18px corners; the
      heading and body centred, the responses in a row along the bottom. */
   .adw-dialog { width: 372px; gap: 12px; padding: 24px; border-radius: 18px;
@@ -215,13 +231,17 @@
     <label class="adw-group-heading">{heading}</label>
     <label class="adw-group-description" wraps="yes">{description}</label>
     <column class="adw-group-body adw-boxed"><slot/></column>
+    <!-- Its entry rows' captions (help, status, count) under the boxed
+         list, as libadwaita has no help inside an AdwEntryRow. -->
+    <column id="tr-group-footer" class="adw-group-footer"/>
   </column>
 </component>
 
 <component name="empty-state" description="Nothing to show yet">
   <prop name="title" type="string" default=""/>
   <prop name="text" type="string" default=""/>
-  <column class="adw-empty-state">
+  <prop name="compact" type="boolean" default="no"/>
+  <column class="adw-empty-state adw-empty-state-compact-{compact}">
     <label class="adw-empty-state-icon adw-empty-state-icon-{icon}" icon="{icon}"/>
     <label class="adw-empty-state-title">{title}</label>
     <label id="tr-empty-state-text" class="adw-empty-state-text" wraps="yes">{text}</label>
@@ -291,6 +311,20 @@
       <label id="tr-entry-row-count" class="adw-entry-row-count">{count}</label>
     </row>
   </column>
+</component>
+
+<component name="page" description="A page of content, centred at a readable width (AdwClamp)">
+  <column class="adw-page"><column class="adw-page-body"><slot/></column></column>
+</component>
+
+<component name="form-actions" description="A form's commit buttons (and a hint), placed by the pack">
+  <!-- form-actions-placement="header" moves the buttons into the header
+     bar (Cancel at the start, the suggested action at the end) and hides
+     this row; it's drawn only without a header. -->
+  <row class="adw-form-actions">
+    <row class="adw-form-actions-hint"><slot name="hint"/></row>
+    <row class="adw-form-actions-buttons"><slot/></row>
+  </row>
 </component>
 
 <component name="switch-row" description="An on/off setting: a title (and subtitle) with a switch at the end">
