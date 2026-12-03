@@ -101,6 +101,12 @@
   .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
   .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  /* layout="inline" (Mail's compose headers, Geary's look): the title
+     beside the field, dim and vertically centred, in a 46px row. Trellis
+     lines a group's inline titles up in one column. */
+  .adw-entry-row-layout-inline { min-height: 46px; padding: 4px 12px; }
+  .adw-entry-row-layout-inline .adw-entry-row-main { flex-direction: row; align-items: center; gap: 12px; }
+  .adw-entry-row-layout-inline .adw-entry-row-label { font-size: var(--tr-font-size); min-width: 56px; flex-shrink: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
   /* Help (and an invalid row's message) under the field, as a caption:
      libadwaita's dim 12px row text, lined up with the row's text. */
@@ -251,8 +257,9 @@
   <prop name="label" type="string" default=""/>
   <prop name="help" type="string" default=""/>
   <prop name="invalid" type="string" default=""/>
+  <prop name="layout" type="enum" values="stacked, inline" default="stacked"/>
   <column class="adw-entry-row-wrap">
-    <row class="adw-entry-row">
+    <row class="adw-entry-row adw-entry-row-layout-{layout}">
       <column class="adw-entry-row-main">
         <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
         <column class="adw-entry-row-field"><slot/></column>
