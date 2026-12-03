@@ -64,11 +64,15 @@
 <style>
   /* .card and the boxed list: a raised surface, 12px corners. libadwaita
      rings it with a 1px shade and a soft shadow; Trellis draws the ring. */
+  /* Cards and boxed lists: libadwaita's card shadow, whose 1px ring is
+     the border. */
   .adw-card { gap: var(--tr-space-s); padding: 12px; border-radius: 12px;
-              background-color: -tr-system(cardBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator); }
+              background-color: -tr-system(cardBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator);
+              box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03); }
   .adw-boxed { border-radius: 12px; background-color: -tr-system(cardBackgroundColor, Canvas);
                border: 1px solid -tr-system(cardShadeColor, -tr-separator);
-               -tr-separators: 1px solid -tr-system(cardSeparatorColor, -tr-separator); }
+               -tr-separators: 1px solid -tr-system(cardSeparatorColor, -tr-separator);
+               box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03); }
 
   /* AdwPreferencesGroup: a bold heading, a dim description, 12px down to
      its boxed list. */
