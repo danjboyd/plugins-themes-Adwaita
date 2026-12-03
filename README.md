@@ -420,6 +420,17 @@ manager that supports it, the header bar does these itself. It follows the
 scale factor (`GSScaleFactor`), mirrors in right-to-left languages, and has
 libadwaita's high contrast details. Alerts have no bar, as GNOME's.
 
+A window's subtitle (AppKit's `-[NSWindow subtitle]`, which the theme adds
+when libs-gui doesn't have it) shows under the title, smaller and dimmed,
+as libadwaita's `AdwWindowTitle` subtitle. An app checks
+`-respondsToSelector: @selector(setSubtitle:)` first, since other themes
+don't add it:
+
+```objc
+if ([window respondsToSelector: @selector(setSubtitle:)])
+  [(id)window setSubtitle: @"Saved to Drafts"];
+```
+
 The theme asks for this in its `GSThemeDomain`
 (`GSBackHandlesWindowDecorations = NO`). GNUstep's backend reads that
 setting before any theme loads, so it takes a libs-gui that looks it up in
