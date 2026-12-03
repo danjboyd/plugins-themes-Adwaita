@@ -430,6 +430,43 @@ GnomeThemeApplyAccent(NSColorList *colors, NSString *name, BOOL dark)
     }
 }
 
+/* Surfaces for Trellis's role pack (Resources/Trellis/roles.trellis reads
+   them with -tr-system()): libadwaita 1.7's card, dialog and sidebar
+   colours, AdwToast's and AdwBanner's, and dim text (the foreground at
+   55%, .dim-label), from the palette already chosen so the accent, dark
+   style and high contrast carry over. */
+static void
+GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
+{
+  NSColor *window = [colors colorWithKey: @"windowBackgroundColor"];
+  NSColor *text = [colors colorWithKey: @"controlTextColor"];
+  NSColor *accent = [colors colorWithKey: @"selectedControlColor"];
+  NSColor *white = [NSColor whiteColor];
+  NSColor *black = [NSColor blackColor];
+  NSColor *card = dark ? [window blendedColorWithFraction: 0.08 ofColor: white] : white;
+  NSColor *sidebar = dark ? GnomeThemeColorFromHex (@"#2e2e32") : GnomeThemeColorFromHex (@"#ebebed");
+
+  [colors setColor: card forKey: @"cardBackgroundColor"];
+  /* The ring libadwaita draws round a card (its shadow too, which Trellis
+     doesn't draw): darker than the window in both styles; the foreground
+     at half in high contrast, as its outlines. */
+  [colors setColor: (highContrast ? [window blendedColorWithFraction: 0.5 ofColor: text]
+                     : [window blendedColorWithFraction: (dark ? 0.36 : 0.12) ofColor: black])
+            forKey: @"cardShadeColor"];
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
+  [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
+  [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];
+  /* AdwToast: a dark pill in both styles, white text. */
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#48484d") : GnomeThemeColorFromHex (@"#303034"))
+            forKey: @"toastBackgroundColor"];
+  [colors setColor: white forKey: @"toastTextColor"];
+  /* AdwBanner: the accent at 30% over the window, the window's text. */
+  [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: accent] forKey: @"bannerBackgroundColor"];
+  [colors setColor: text forKey: @"bannerTextColor"];
+  [colors setColor: [window blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
+            forKey: @"dimTextColor"];
+}
+
 @implementation GnomeThemePalette
 
 + (NSColorList *) colorListForSettings: (GnomeThemeSettings *)settings
@@ -455,6 +492,7 @@ GnomeThemeApplyAccent(NSColorList *colors, NSString *name, BOOL dark)
   GnomeThemeAddWidgetColors (colors,
                              GnomeThemeColorFromHex (dark ? @"#ffffff" : @"#323237"),
                              highContrast);
+  GnomeThemeAddRolePackColors (colors, dark, highContrast);
   GnomeThemeAddLookupColors (colors);
 
   return colors;
