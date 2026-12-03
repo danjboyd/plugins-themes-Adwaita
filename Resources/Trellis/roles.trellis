@@ -32,6 +32,9 @@
 <kind element="header-button" name="secondary">-tr-image-position: only</kind>
 <kind element="header-button" name="close">-tr-image-position: only</kind>
 <kind element="header-button" name="flat">-tr-image-position: only</kind>
+<!-- A toast's button (Undo): flat, in the toast's own text colour, as
+     AdwToast's button is. -->
+<kind element="toast-button" name="undo">-tr-bordered: no; color: -tr-system(toastTextColor, #ffffff)</kind>
 <!-- A search entry in the header bar: libadwaita sizes one to its content,
      about 200px, never down to its placeholder. -->
 <kind element="field" name="search">width: 200px</kind>

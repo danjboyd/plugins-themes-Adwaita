@@ -6139,6 +6139,19 @@ GnomeThemeIsDropDownComboBox(id view)
         {
           textColor = [[NSColor selectedControlTextColor] colorWithAlphaComponent: 0.5];
         }
+      else if (enabled && [[cell attributedTitle] length] > 0)
+        {
+          /* A plain button whose app coloured its title (a toast's Undo in
+             the toast's text colour): keep that colour. */
+          NSColor *own = [[cell attributedTitle] attribute: NSForegroundColorAttributeName
+                                                   atIndex: 0
+                                            effectiveRange: NULL];
+
+          if (own != nil && [own isEqual: [NSColor controlTextColor]] == NO)
+            {
+              textColor = own;
+            }
+        }
 
       if ([cell isHighlighted])
         {
