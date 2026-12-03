@@ -82,7 +82,9 @@
      draws round it and between rows; a run of bare entry rows (Mail's
      compose) is separated by its container, or the app's own rules. */
   .adw-entry-row { align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; }
-  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; }
+  /* A fixed 100px label column, so the fields of a group line up
+     (Trellis has no shared column across rows). */
+  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; width: 100px; }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
 
