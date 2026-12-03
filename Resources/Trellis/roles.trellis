@@ -41,6 +41,11 @@
 <!-- A title field (a message's subject): bare title text on the row's
      hairline, no fill and no ring; only the placeholder is dim. -->
 <kind element="field" name="title">border-style: none; background-color: transparent; font-size: 17px; font-weight: bold</kind>
+<!-- AdwEntryRow: the slotted field draws bare, as the row is the entry;
+     the row draws libadwaita's focus ring (the accent at half) while its
+     field is being edited. -->
+<kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
+<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
 
 <!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
      lists. -->
@@ -81,10 +86,13 @@
   /* An entry row: a flat row. Inside a group or row-list the boxed list
      draws round it and between rows; a run of bare entry rows (Mail's
      compose) is separated by its container, or the app's own rules. */
-  .adw-entry-row { align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; }
-  /* Trellis gives a group's tr-entry-row-label labels the widest one's
-     width, so the fields line up. */
-  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; }
+  /* AdwEntryRow: the row is the entry. Its title floats small and dim
+     above the value, inside the row; the field draws bare (the
+     entry-field kind below) and the row takes the focus ring (the
+     entry-row focus kind). 58px tall, as libadwaita's. */
+  .adw-entry-row { align-items: center; gap: 8px; min-height: 58px; padding: 6px 12px 7px 12px; border-radius: 12px; }
+  .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
+  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
   /* Help (and an invalid row's message) under the field, as a caption:
@@ -228,8 +236,10 @@
   <prop name="invalid" type="string" default=""/>
   <column class="adw-entry-row-wrap">
     <row class="adw-entry-row">
-      <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
-      <column class="adw-entry-row-field"><slot/></column>
+      <column class="adw-entry-row-main">
+        <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
+        <column class="adw-entry-row-field"><slot/></column>
+      </column>
       <row class="adw-entry-row-end"><slot name="end"/></row>
     </row>
     <label id="tr-entry-row-help" class="adw-entry-row-help" wraps="yes">{help}</label>
