@@ -46,7 +46,7 @@
      the row draws libadwaita's focus ring (the accent at half) while its
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
-<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); border-radius: 12px</kind>
+<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
 <!-- libadwaita's type styles, against Trellis's 13px base: title is
      .title-1 (181%, heavy), subtitle .title-2 (136%), body-strong
      .heading (bold, body size) and caption .caption (82%). -->
@@ -104,6 +104,12 @@
   .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
   .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  /* The focus ring follows the boxed list's shape: square on a middle
+     row, the list's 12px on its first and last rows (one radius for all
+     four corners until Trellis has per-corner radii). */
+  .adw-entry-row-wrap { border-radius: 0; }
+  .adw-entry-row-wrap:first-child { border-radius: 12px; }
+  .adw-entry-row-wrap:last-child { border-radius: 12px; }
   /* layout="inline" (Mail's compose headers, Geary's look): the title
      beside the field, dim and vertically centred, in a 46px row. Trellis
      lines a group's inline titles up in one column. */
