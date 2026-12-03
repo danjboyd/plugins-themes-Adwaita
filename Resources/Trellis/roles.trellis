@@ -47,11 +47,11 @@
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
 <kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
-<!-- libadwaita's type styles, against Trellis's 13px base: title is
-     .title-1 (181%, heavy), subtitle .title-2 (136%), body-strong
-     .heading (bold, body size) and caption .caption (82%). -->
-<kind element="label" name="title">font-size: 24px; font-weight: bold</kind>
-<kind element="label" name="subtitle">font-size: 18px; font-weight: bold</kind>
+<!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
+     title is .title-1 (181%, heavy), subtitle .title-2 (136%),
+     body-strong .heading (bold, body size) and caption .caption (82%). -->
+<kind element="label" name="title">font-size: 26px; font-weight: bold</kind>
+<kind element="label" name="subtitle">font-size: 20px; font-weight: bold</kind>
 <kind element="label" name="body-strong">font-weight: bold</kind>
 <kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
 <!-- GtkSwitch's size; the theme's drawSwitchInRect: draws the pill. -->
@@ -59,7 +59,10 @@
 
 <!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
      lists. -->
-<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px</theme-tokens>
+<!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
+     small system font, which Trellis takes by default, is only 1pt
+     smaller under the theme (it serves small controls). -->
+<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px</theme-tokens>
 
 <style>
   /* .card and the boxed list: a raised surface, 12px corners. libadwaita
@@ -194,11 +197,10 @@
   .adw-form-actions-hint { flex-grow: 1; flex-shrink: 1; min-width: 0; align-items: center; gap: 6px; }
   .adw-form-actions-buttons { align-items: center; gap: 12px; flex-shrink: 0; }
 
-  /* GtkShortcutLabel's keycap: a 6px-round key with a faint outline
-     (libadwaita's heavier bottom edge waits on Trellis rounding a border
-     of uneven widths), the label a size smaller. */
+  /* GtkShortcutLabel's keycap: a 6px-round key with a faint outline and
+     a heavier bottom edge, the label a size smaller. */
   .adw-kbd { align-self: center; min-width: 20px; min-height: 22px; padding: 0 6px; border-radius: 6px;
-             border: 1px solid -tr-system(cardShadeColor, -tr-separator);
+             border: 1px solid -tr-system(cardShadeColor, -tr-separator); border-bottom-width: 2px;
              justify-content: center; align-items: center; }
   .adw-kbd-label { font-size: var(--tr-small-font-size); }
 
