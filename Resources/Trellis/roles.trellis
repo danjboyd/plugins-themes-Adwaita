@@ -10,7 +10,7 @@
   which of its styles to use (-setGSThemeStyle:).
 -->
 <components roles-version="1"
-            header-order="close, secondary, flat, flexible-space, search, flexible-space, end, undo, destructive, primary"
+            header-order="close, secondary, flat, flexible-space, search, end, undo, destructive, primary"
             dialog-order="close, secondary, flat, undo, destructive, primary"
             toast-placement="bottom">
 
@@ -24,8 +24,20 @@
 <kind element="button" name="undo">-tr-theme-style: flat</kind>
 <kind element="button" name="secondary"/>
 <kind element="button" name="close"/>
-<kind element="field" name="search"/>
-<kind element="field" name="title"/>
+<!-- In the header bar a secondary or close button with an icon shows the
+     icon alone, as GNOME's header bar buttons do (the theme draws them
+     flat, as libadwaita does unless a button is raised, and keeps them
+     bordered so they show the pressed state); the label becomes the
+     tooltip and stays the accessible name. -->
+<kind element="header-button" name="secondary">-tr-image-position: only</kind>
+<kind element="header-button" name="close">-tr-image-position: only</kind>
+<kind element="header-button" name="flat">-tr-image-position: only</kind>
+<!-- A search entry in the header bar: libadwaita sizes one to its content,
+     about 200px, never down to its placeholder. -->
+<kind element="field" name="search">width: 200px</kind>
+<!-- A title field (a message's subject): bare title text on the row's
+     hairline, no fill and no ring; only the placeholder is dim. -->
+<kind element="field" name="title">border-style: none; background-color: transparent; font-size: 17px; font-weight: bold</kind>
 
 <!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
      lists. -->

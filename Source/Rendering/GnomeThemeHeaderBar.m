@@ -223,6 +223,19 @@ GnomeThemeHeaderBarToolbarEnabled(void)
   return [(declared ?: registered) boolValue];
 }
 
+/* Whether this toolbar goes in the bar: a Trellis <window-header>'s
+   always does (its items are placed for a header bar, in the theme role
+   pack's header order); any other by the setting above. */
+static BOOL
+GnomeThemeToolbarBelongsInBar(NSToolbar *toolbar)
+{
+  if ([[toolbar identifier] hasPrefix: @"TRHeader."])
+    {
+      return YES;
+    }
+  return GnomeThemeHeaderBarToolbarEnabled ();
+}
+
 BOOL
 GnomeThemeToolbarInHeaderBar(NSToolbar *toolbar)
 {
@@ -877,7 +890,7 @@ GnomeThemeIsCurrent (void)
   NSRect frame = [window frame];
 
   if (hasTitleBar == NO || toolbar == nil || [toolbar isVisible] == NO || [toolbarView superview] != self
-    || _toolbarInBar == GnomeThemeHeaderBarToolbarEnabled ())
+    || _toolbarInBar == GnomeThemeToolbarBelongsInBar (toolbar))
     {
       return;
     }
@@ -946,7 +959,7 @@ GnomeThemeIsCurrent (void)
 
 - (void) addToolbarView: (NSView *)toolbarView
 {
-  if (hasTitleBar == NO || GnomeThemeHeaderBarToolbarEnabled () == NO)
+  if (hasTitleBar == NO || GnomeThemeToolbarBelongsInBar ([window toolbar]) == NO)
     {
       NSToolbar *toolbar = [window toolbar];
 

@@ -1945,6 +1945,8 @@ static char GnomeThemeButtonStyleKey;
 - (BOOL) hasDestructiveAction;
 @end
 
+BOOL GnomeThemeViewIsInHeaderBarToolbar(NSView *controlView);
+
 static BOOL
 GnomeThemeButtonCellIsDestructive(NSCell *cell, NSView *view)
 {
@@ -2232,6 +2234,17 @@ GnomeThemeDrawTabLabel(NSString *label,
         {
           style = NSRoundedBezelStyle;
         }
+    }
+
+  /* libadwaita's header bar buttons are flat unless they're a suggested
+     or destructive action: a plain push button in a toolbar shown in the
+     header bar (an app's view item, a Trellis window-header button) is
+     drawn as the flat style below. */
+  if (popupButton == NO && isDefaultButton == NO && themeStyle == nil
+    && GnomeThemeButtonCellIsDestructive (cell, view) == NO
+    && GnomeThemeViewIsInHeaderBarToolbar (view))
+    {
+      style = NSRecessedBezelStyle;
     }
 
   /* A borderless pop-up button (a table's pop-up cells, mostly) is
@@ -5958,7 +5971,21 @@ GnomeThemeIsDropDownComboBox(id view)
       size.width = MAX (size.width, ceil (labelSize.width + bezel + insets + slack));
       size.height = MAX (size.height, ceil (labelSize.height + verticalPadding));
 
-      if ([cell isBordered] || [cell isBezeled])
+      if ([[cell GSThemeStyle] isEqualToString: @"pill"])
+        {
+          /* A pill (a suggestion chip in a pane): 30pt tall, 14pt either
+             side of its label, as GNOME's compact pills. */
+          size.width = ceil (labelSize.width + 28.0 + slack);
+          size.height = 30.0;
+        }
+      else if ([[cell GSThemeStyle] isEqualToString: @"flat"])
+        {
+          /* libadwaita's flat button: 10pt either side, no dialog-button
+             minimum width, so a few sit close together (Cc, Bcc). */
+          size.width = ceil (labelSize.width + 20.0 + slack);
+          size.height = MAX (size.height, 34.0);
+        }
+      else if ([cell isBordered] || [cell isBezeled])
         {
           size.width = MAX (size.width, 86.0);
           size.height = MAX (size.height, 34.0);

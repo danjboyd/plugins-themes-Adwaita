@@ -231,7 +231,7 @@ GnomeThemeTintedImage(NSImage *image, NSColor *color)
 }
 
 /* Whether the control is in a toolbar shown in the header bar. */
-static BOOL
+BOOL
 GnomeThemeViewIsInHeaderBarToolbar(NSView *controlView)
 {
   NSView *view;
