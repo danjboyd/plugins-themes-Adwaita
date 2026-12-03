@@ -1903,7 +1903,11 @@ static char GnomeThemeButtonStyleKey;
 
 - (void) setGSThemeStyle: (NSString *)style
 {
-  if ([style isEqualToString: @"accent"] == NO)
+  /* libadwaita's button styles: "accent" (.suggested-action),
+     "destructive" (.destructive-action), "flat" (.flat) and "pill"
+     (.pill). Trellis's role packs set them for button kinds. */
+  if ([[NSSet setWithObjects: @"accent", @"destructive", @"flat", @"pill", nil]
+        containsObject: style] == NO)
     {
       style = nil;
     }
@@ -1944,6 +1948,11 @@ static char GnomeThemeButtonStyleKey;
 static BOOL
 GnomeThemeButtonCellIsDestructive(NSCell *cell, NSView *view)
 {
+  if ([cell isKindOfClass: [NSButtonCell class]]
+    && [[(NSButtonCell *)cell GSThemeStyle] isEqualToString: @"destructive"])
+    {
+      return YES;
+    }
   if ([cell respondsToSelector: @selector(hasDestructiveAction)])
     {
       return [(id)cell hasDestructiveAction];
@@ -2185,6 +2194,19 @@ GnomeThemeDrawTabLabel(NSString *label,
   NSRect buttonRect = NSInsetRect (frame, 0.5, 0.5);
   CGFloat radius = MIN (10.0, floor (buttonRect.size.height / 2.0));
   NSString *keyEquivalent = nil;
+  NSString *themeStyle = [cell isKindOfClass: [NSButtonCell class]]
+    ? [(NSButtonCell *)cell GSThemeStyle] : nil;
+
+  /* libadwaita's .pill: fully round ends. */
+  if ([themeStyle isEqualToString: @"pill"])
+    {
+      radius = floor (buttonRect.size.height / 2.0);
+    }
+  /* libadwaita's .flat: drawn as the recessed (toolbar) style below. */
+  if (popupButton == NO && [themeStyle isEqualToString: @"flat"])
+    {
+      style = NSRecessedBezelStyle;
+    }
 
   if ([cell respondsToSelector: @selector(keyEquivalent)])
     {

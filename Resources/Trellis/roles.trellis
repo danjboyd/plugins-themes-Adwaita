@@ -1,0 +1,201 @@
+<!--
+  The Adwaita theme's role pack for Trellis (roles version 1): what Trellis's
+  roles (docs/design-roles.md in gnustep-trellis) look like under this
+  theme, measured against libadwaita 1.7 and the GNOME HIG. Every role keeps
+  the props of Trellis's fallback pack (kTRFallbackRoles in TRRoles.m), so a
+  document stays portable; only the look changes. A role left out here falls
+  through to the fallback.
+
+  Buttons and fields are drawn by the theme itself: the kinds below only say
+  which of its styles to use (-setGSThemeStyle:).
+-->
+<components roles-version="1"
+            header-order="close, secondary, flat, flexible-space, search, flexible-space, end, undo, destructive, primary"
+            dialog-order="close, secondary, flat, undo, destructive, primary"
+            toast-placement="bottom">
+
+<!-- libadwaita's button styles: .suggested-action, .destructive-action,
+     .flat and .pill. Secondary and close buttons are the theme's plain
+     button; a toast's Undo is flat, as AdwToast's button. -->
+<kind element="button" name="primary">-tr-theme-style: accent</kind>
+<kind element="button" name="destructive">-tr-theme-style: destructive</kind>
+<kind element="button" name="flat">-tr-theme-style: flat</kind>
+<kind element="button" name="pill">-tr-theme-style: pill</kind>
+<kind element="button" name="undo">-tr-theme-style: flat</kind>
+<kind element="button" name="secondary"/>
+<kind element="button" name="close"/>
+<kind element="field" name="search"/>
+<kind element="field" name="title"/>
+
+<!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
+     lists. -->
+<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px</theme-tokens>
+
+<style>
+  /* .card and the boxed list: a raised surface, 12px corners. libadwaita
+     rings it with a 1px shade and a soft shadow; Trellis draws the ring. */
+  .adw-card { gap: var(--tr-space-s); padding: 12px; border-radius: 12px;
+              background-color: Canvas; border: 1px solid var(--tr-border); }
+  .adw-boxed { border-radius: 12px; background-color: Canvas; border: 1px solid var(--tr-border); }
+
+  /* AdwPreferencesGroup: a bold heading, a dim description, 12px down to
+     its boxed list. */
+  .adw-group { gap: 0; }
+  .adw-group-heading { font-weight: bold; }
+  .adw-group-description { color: GrayText; margin-top: 2px; }
+  .adw-group-body { margin-top: 12px; }
+
+  /* AdwActionRow in a boxed list: at least 50px, 12px in from the sides,
+     a hairline between rows; title in the regular
+     weight, subtitle smaller and dim. An unread row (Mail) is bold. */
+  .adw-row-list { gap: 0; }
+  .adw-row-list-head { align-items: baseline; gap: 6px; margin-bottom: 12px; }
+  .adw-row-list-heading { font-weight: bold; }
+  .adw-row-list-count { color: GrayText; }
+  .adw-list-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px;
+                  border-bottom: 1px solid var(--tr-border); }
+  .adw-list-row-start { align-items: center; gap: 6px; }
+  .adw-list-row-end { align-items: center; gap: 6px; }
+  .adw-list-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 2px; }
+  .adw-list-row-subtitle { color: GrayText; font-size: var(--tr-small-font-size); }
+  .adw-list-row-meta { color: GrayText; font-size: var(--tr-small-font-size); }
+  .adw-list-row-unread-yes .adw-list-row-title { font-weight: bold; }
+  .adw-list-row-selected-yes { background-color: Highlight; }
+
+  /* An entry row on its own is a flat row on a hairline (Mail's compose);
+     inside a group or row-list the boxed list draws round it. */
+  .adw-entry-row { align-items: center; gap: 12px; min-height: 44px; padding: 0 12px;
+                   border-bottom: 1px solid var(--tr-border); }
+  .adw-entry-row-label { color: GrayText; flex-shrink: 0; }
+  .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  .adw-entry-row-end { align-items: center; gap: 6px; }
+
+  /* AdwBanner: the accent's tint across the window, the text centred,
+     its button at the end. */
+  .adw-banner { align-items: center; gap: 12px; min-height: 46px; padding: 6px 12px;
+                background-color: Highlight; }
+  .adw-banner-text { flex-grow: 1; flex-shrink: 1; text-align: center; }
+  .adw-banner-actions { gap: 6px; }
+  .adw-banner-warning { background-color: var(--tr-warning); }
+  .adw-banner-warning .adw-banner-text { color: var(--tr-warning-text); }
+  .adw-banner-error .adw-banner-text { color: var(--tr-danger); }
+
+  /* AdwToast: a dark pill at the bottom centre, 12px from the edge; the
+     text 12px in, an Undo button at its end. */
+  .adw-toast { align-self: center; align-items: center; gap: 6px; min-height: 36px;
+               padding: 6px 6px 6px 18px; margin-bottom: 12px; border-radius: 999px;
+               background-color: CanvasText; }
+  .adw-toast-text { color: Canvas; }
+  .adw-toast-actions { gap: 6px; }
+
+  /* Tags and badges: small pills. A badge is the dim count pill at a row's
+     end (a sidebar row's count). */
+  .adw-tag { align-self: center; align-items: center; min-height: 20px; padding: 0 8px; border-radius: 999px;
+             background-color: ButtonFace; }
+  .adw-tag-label { font-size: var(--tr-small-font-size); }
+  .adw-tag-accent { background-color: AccentColor; }
+  .adw-tag-accent .adw-tag-label { color: AccentColorText; }
+  .adw-tag-warning { background-color: var(--tr-warning); }
+  .adw-tag-warning .adw-tag-label { color: var(--tr-warning-text); }
+  .adw-tag-success .adw-tag-label { color: var(--tr-success); }
+  .adw-tag-error .adw-tag-label { color: var(--tr-danger); }
+  .adw-badge { align-self: center; align-items: center; min-width: 20px; padding: 0 6px; border-radius: 999px;
+               background-color: ButtonFace; }
+  .adw-badge-label { font-size: var(--tr-small-font-size); text-align: center; }
+
+  /* AdwStatusPage: a large dim icon, a title, the text, centred. */
+  .adw-empty-state { flex-grow: 1; align-items: center; justify-content: center; gap: 12px; padding: 36px 12px; }
+  .adw-empty-state-icon { width: 64px; height: 64px; opacity: 0.55; }
+  .adw-empty-state-icon- { display: none; }
+  .adw-empty-state-title { font-size: var(--tr-title-font-size); font-weight: bold; }
+  .adw-empty-state-text { color: GrayText; text-align: center; }
+  .adw-empty-state-actions { gap: 12px; margin-top: 12px; }
+</style>
+
+<component name="tag" description="A short status label on a row">
+  <prop name="kind" type="enum" values="neutral, accent, warning, success, error" default="neutral"/>
+  <prop name="text" type="string" default=""/>
+  <row class="adw-tag adw-tag-{kind}"><label class="adw-tag-label">{text}</label></row>
+</component>
+
+<component name="badge" description="A count">
+  <prop name="count" type="string" default=""/>
+  <row class="adw-badge"><label class="adw-badge-label">{count}</label></row>
+</component>
+
+<component name="card" description="A grouped block of content">
+  <column class="adw-card"><slot/></column>
+</component>
+
+<component name="group" description="A titled set of rows">
+  <prop name="heading" type="string" default=""/>
+  <prop name="description" type="string" default=""/>
+  <column class="adw-group">
+    <label class="adw-group-heading">{heading}</label>
+    <label class="adw-group-description" wraps="yes">{description}</label>
+    <column class="adw-group-body adw-boxed"><slot/></column>
+  </column>
+</component>
+
+<component name="empty-state" description="Nothing to show yet">
+  <prop name="title" type="string" default=""/>
+  <prop name="text" type="string" default=""/>
+  <column class="adw-empty-state">
+    <label class="adw-empty-state-icon adw-empty-state-icon-{icon}" icon="{icon}"/>
+    <label class="adw-empty-state-title">{title}</label>
+    <label class="adw-empty-state-text" wraps="yes">{text}</label>
+    <row class="adw-empty-state-actions"><slot/></row>
+  </column>
+</component>
+
+<component name="banner" description="A lasting message across the window">
+  <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
+  <prop name="text" type="string" default=""/>
+  <row class="adw-banner adw-banner-{kind}">
+    <label class="adw-banner-text" wraps="yes">{text}</label>
+    <row class="adw-banner-actions"><slot/></row>
+  </row>
+</component>
+
+<component name="row-list" description="A list of things to act on">
+  <prop name="heading" type="string" default=""/>
+  <prop name="count" type="string" default=""/>
+  <column class="adw-row-list">
+    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label></row>
+    <column class="adw-row-list-rows adw-boxed"><slot/></column>
+  </column>
+</component>
+
+<component name="list-row" description="One row of a row-list">
+  <prop name="title" type="string" default=""/>
+  <prop name="subtitle" type="string" default=""/>
+  <prop name="meta" type="string" default=""/>
+  <prop name="unread" type="boolean" default="no"/>
+  <prop name="selected" type="boolean" default="no"/>
+  <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
+    <row class="adw-list-row-start"><slot name="start"/></row>
+    <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label></column>
+    <label class="adw-list-row-meta">{meta}</label>
+    <row class="adw-list-row-end"><slot name="end"/></row>
+  </row>
+</component>
+
+<component name="entry-row" description="A labelled field (a field, tokens or textarea child)">
+  <prop name="label" type="string" default=""/>
+  <row class="adw-entry-row">
+    <label class="adw-entry-row-label">{label}</label>
+    <column class="adw-entry-row-field"><slot/></column>
+    <row class="adw-entry-row-end"><slot name="end"/></row>
+  </row>
+</component>
+
+<component name="toast" description="A passing message with an undo">
+  <prop name="text" type="string" default=""/>
+  <prop name="timeout" type="number" min="0" default="5"/>
+  <row class="adw-toast">
+    <label id="tr-toast-text" class="adw-toast-text">{text}</label>
+    <row class="adw-toast-actions"><slot/></row>
+  </row>
+</component>
+
+</components>

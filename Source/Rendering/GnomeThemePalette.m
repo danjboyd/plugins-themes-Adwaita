@@ -66,6 +66,9 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"controlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#7a7a7a") forKey: @"disabledControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedControlColor"];
+  /* accent_fg_color: text on an accent fill, white for every accent.
+     Trellis reads it for --tr-accent-text (CSS AccentColorText). */
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"accentTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#99c1f1") forKey: @"alternateSelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#102d4d") forKey: @"alternateSelectedControlTextColor"];
@@ -145,6 +148,9 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
      in the light palette; #78aeed (accent_color) is for accent text, links
      and focus rings (highlightColor, keyboardFocusIndicatorColor). */
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedControlColor"];
+  /* accent_fg_color: text on an accent fill, white for every accent.
+     Trellis reads it for --tr-accent-text (CSS AccentColorText). */
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"accentTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#4f7cb8") forKey: @"alternateSelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"alternateSelectedControlTextColor"];

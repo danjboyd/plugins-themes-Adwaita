@@ -55,6 +55,7 @@ Adwaita_RESOURCE_FILES = \
 	Resources/ThemeImages \
 	Resources/ThemeTiles \
 	Resources/ThemeSettings.plist \
+	Resources/Trellis \
 	THIRD-PARTY-NOTICES
 
 Adwaita_OBJC_FILES = \
