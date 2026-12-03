@@ -46,6 +46,13 @@
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
 <kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
+<!-- libadwaita's type styles, against Trellis's 13px base: title is
+     .title-1 (181%, heavy), subtitle .title-2 (136%), body-strong
+     .heading (bold, body size) and caption .caption (82%). -->
+<kind element="label" name="title">font-size: 24px; font-weight: bold</kind>
+<kind element="label" name="subtitle">font-size: 18px; font-weight: bold</kind>
+<kind element="label" name="body-strong">font-weight: bold</kind>
+<kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
 
 <!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
      lists. -->
@@ -103,11 +110,15 @@
      its button at the end. */
   .adw-banner { align-items: center; gap: 12px; min-height: 46px; padding: 6px 12px;
                 background-color: -tr-system(bannerBackgroundColor, Highlight); }
-  .adw-banner-text { flex-grow: 1; flex-shrink: 1; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
+  .adw-banner-body { flex-grow: 1; flex-shrink: 1; gap: 6px; justify-content: center; align-items: baseline; }
+  .adw-banner-title { font-weight: bold; flex-shrink: 0; color: -tr-system(bannerTextColor, CanvasText); }
+  .adw-banner-text { flex-shrink: 1; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
   .adw-banner-actions { gap: 6px; }
   .adw-banner-warning { background-color: var(--tr-warning); }
   .adw-banner-warning .adw-banner-text { color: var(--tr-warning-text); }
   .adw-banner-error .adw-banner-text { color: var(--tr-danger); }
+  .adw-banner-error .adw-banner-title { color: var(--tr-danger); }
+  .adw-banner-warning .adw-banner-title { color: var(--tr-warning-text); }
 
   /* AdwToast: a dark pill at the bottom centre, 12px from the edge; the
      text 12px in, an Undo button at its end. */
@@ -201,8 +212,14 @@
 <component name="banner" description="A lasting message across the window">
   <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
   <prop name="text" type="string" default=""/>
+  <prop name="title" type="string" default=""/>
   <row class="adw-banner adw-banner-{kind}">
-    <label id="tr-banner-text" class="adw-banner-text" wraps="yes">{text}</label>
+    <!-- AdwBanner has one line of text: a title, when given, leads it in
+         bold (Trellis hides the label when it's empty). -->
+    <row class="adw-banner-body">
+      <label id="tr-banner-title" class="adw-banner-title">{title}</label>
+      <label id="tr-banner-text" class="adw-banner-text" wraps="yes">{text}</label>
+    </row>
     <row class="adw-banner-actions"><slot/></row>
   </row>
 </component>
