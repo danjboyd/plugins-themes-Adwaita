@@ -104,12 +104,12 @@
   .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
   .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
-  /* The focus ring follows the boxed list's shape: square on a middle
-     row, the list's 12px on its first and last rows (one radius for all
-     four corners until Trellis has per-corner radii). */
+  /* The focus ring follows the boxed list's shape: only the list's outer
+     corners are rounded (12px), the top of its first row and the bottom
+     of its last. */
   .adw-entry-row-wrap { border-radius: 0; }
-  .adw-entry-row-wrap:first-child { border-radius: 12px; }
-  .adw-entry-row-wrap:last-child { border-radius: 12px; }
+  .adw-entry-row-wrap:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+  .adw-entry-row-wrap:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
   /* layout="inline" (Mail's compose headers, Geary's look): the title
      beside the field, dim and vertically centred, in a 46px row. Trellis
      lines a group's inline titles up in one column. */
