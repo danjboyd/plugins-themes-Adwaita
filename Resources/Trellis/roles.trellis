@@ -53,6 +53,8 @@
 <kind element="label" name="subtitle">font-size: 18px; font-weight: bold</kind>
 <kind element="label" name="body-strong">font-weight: bold</kind>
 <kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
+<!-- GtkSwitch's size; the theme's drawSwitchInRect: draws the pill. -->
+<kind element="switch" name="default">-tr-size: 48 26</kind>
 
 <!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
      lists. -->
@@ -110,7 +112,19 @@
   .adw-entry-row-end { align-items: center; gap: 6px; }
   /* Help (and an invalid row's message) under the field, as a caption:
      libadwaita's dim 12px row text, lined up with the row's text. */
-  .adw-entry-row-help { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); margin: 0 12px 8px 12px; }
+  .adw-entry-row-meta { gap: 12px; margin: 0 12px 8px 12px; }
+  .adw-entry-row-help { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  .adw-entry-row-status { font-size: var(--tr-small-font-size); flex-shrink: 0; }
+  .adw-entry-row-status-success { color: -tr-success; }
+  .adw-entry-row-status-error { color: -tr-error; }
+  .adw-entry-row-count { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); flex-shrink: 0; }
+
+  /* AdwSwitchRow: an action row (title, dim subtitle) with GNOME's
+     48x26 switch at the end; Trellis makes the whole row toggle it. */
+  .adw-switch-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
+  .adw-switch-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  .adw-switch-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  .adw-switch-row-end { align-items: center; flex-shrink: 0; }
 
   /* AdwBanner: the accent's tint across the window, the text centred,
      its button at the end. */
@@ -257,6 +271,9 @@
   <prop name="label" type="string" default=""/>
   <prop name="help" type="string" default=""/>
   <prop name="invalid" type="string" default=""/>
+  <prop name="status" type="string" default=""/>
+  <prop name="status-kind" type="enum" values="none, success, error" default="none"/>
+  <prop name="count" type="string" default=""/>
   <prop name="layout" type="enum" values="stacked, inline" default="stacked"/>
   <column class="adw-entry-row-wrap">
     <row class="adw-entry-row adw-entry-row-layout-{layout}">
@@ -266,8 +283,26 @@
       </column>
       <row class="adw-entry-row-end"><slot name="end"/></row>
     </row>
-    <label id="tr-entry-row-help" class="adw-entry-row-help" wraps="yes">{help}</label>
+    <!-- Under the row, as a caption: help (or the invalid message) at
+         the start, a status ("Name available") and a count at the end. -->
+    <row id="tr-entry-row-meta" class="adw-entry-row-meta">
+      <label id="tr-entry-row-help" class="adw-entry-row-help" wraps="yes">{help}</label>
+      <label id="tr-entry-row-status" class="adw-entry-row-status adw-entry-row-status-{status-kind}">{status}</label>
+      <label id="tr-entry-row-count" class="adw-entry-row-count">{count}</label>
+    </row>
   </column>
+</component>
+
+<component name="switch-row" description="An on/off setting: a title (and subtitle) with a switch at the end">
+  <prop name="title" type="string" default=""/>
+  <prop name="subtitle" type="string" default=""/>
+  <row class="adw-switch-row">
+    <column class="adw-switch-row-text">
+      <label class="adw-switch-row-title" wraps="yes">{title}</label>
+      <label class="adw-switch-row-subtitle" wraps="yes">{subtitle}</label>
+    </column>
+    <row class="adw-switch-row-end"><slot/></row>
+  </row>
 </component>
 
 <component name="toast" description="A passing message with an undo">

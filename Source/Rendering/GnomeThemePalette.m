@@ -458,6 +458,10 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   [colors setColor: (highContrast ? [card blendedColorWithFraction: 0.5 ofColor: text]
                      : [card blendedColorWithFraction: (dark ? 0.36 : 0.07) ofColor: GnomeThemeColorFromHex (@"#000006")])
             forKey: @"cardSeparatorColor"];
+  /* libadwaita's success_color, for Trellis's -tr-success (a status such
+     as "Name available"); systemGreenColor is what Trellis looks up. */
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#78e9ab") : GnomeThemeColorFromHex (@"#1b8553"))
+            forKey: @"systemGreenColor"];
   /* The destructive colour by a plain name, for a pack's invalid states. */
   if ([colors colorWithKey: @"GnomeThemeDestructiveTextColor"] != nil)
     {
