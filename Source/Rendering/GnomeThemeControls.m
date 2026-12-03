@@ -685,6 +685,19 @@ GnomeThemeDrawEntryChrome(GnomeTheme *theme,
         }
     }
 
+  /* An invalid entry (entry.error): the focus ring in the destructive
+     colour, and a 1pt outline of it when not focused, as the field can't
+     take libadwaita's red text without changing the app's colour. */
+  if (enabled && [view isKindOfClass: [NSTextField class]]
+    && [[(NSTextField *)view GSThemeStyle] isEqualToString: @"invalid"])
+    {
+      NSColor *window = GnomeThemeColor (theme, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+      NSColor *error = GnomeThemeColor (theme, @"GnomeThemeDestructiveTextColor", [NSColor redColor]);
+
+      borderColor = focused ? GnomeThemeBlend (error, window, 0.28) : GnomeThemeBlend (error, window, 0.4);
+      borderWidth = focused ? 2.0 : 1.0;
+    }
+
   GnomeThemeFillAndStrokeRoundedRect (borderRect,
                                       radius,
                                       fillColor,
@@ -1933,6 +1946,30 @@ static char GnomeThemeButtonStyleKey;
 - (NSString *) GSThemeStyle
 {
   return [(NSButtonCell *)[self cell] GSThemeStyle];
+}
+
+@end
+
+/* A text field's style: "invalid" (libadwaita's entry.error), which
+   Trellis sets on the field of an entry-row whose value is invalid, and
+   clears with nil or @"". Kept with the field. */
+static char GnomeThemeFieldStyleKey;
+
+@implementation NSTextField (GnomeThemeStyle)
+
+- (void) setGSThemeStyle: (NSString *)style
+{
+  if ([style isEqualToString: @"invalid"] == NO)
+    {
+      style = nil;
+    }
+  objc_setAssociatedObject (self, &GnomeThemeFieldStyleKey, style, OBJC_ASSOCIATION_COPY_NONATOMIC);
+  [self setNeedsDisplay: YES];
+}
+
+- (NSString *) GSThemeStyle
+{
+  return objc_getAssociatedObject (self, &GnomeThemeFieldStyleKey);
 }
 
 @end

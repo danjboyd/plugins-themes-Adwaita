@@ -87,6 +87,9 @@
   .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); flex-shrink: 0; }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
+  /* Help (and an invalid row's message) under the field, as a caption:
+     libadwaita's dim 12px row text, lined up with the row's text. */
+  .adw-entry-row-help { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); margin: 0 12px 8px 12px; }
 
   /* AdwBanner: the accent's tint across the window, the text centred,
      its button at the end. */
@@ -221,11 +224,16 @@
 
 <component name="entry-row" description="A labelled field (a field, tokens or textarea child)">
   <prop name="label" type="string" default=""/>
-  <row class="adw-entry-row">
-    <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
-    <column class="adw-entry-row-field"><slot/></column>
-    <row class="adw-entry-row-end"><slot name="end"/></row>
-  </row>
+  <prop name="help" type="string" default=""/>
+  <prop name="invalid" type="string" default=""/>
+  <column class="adw-entry-row-wrap">
+    <row class="adw-entry-row">
+      <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
+      <column class="adw-entry-row-field"><slot/></column>
+      <row class="adw-entry-row-end"><slot name="end"/></row>
+    </row>
+    <label id="tr-entry-row-help" class="adw-entry-row-help" wraps="yes">{help}</label>
+  </column>
 </component>
 
 <component name="toast" description="A passing message with an undo">

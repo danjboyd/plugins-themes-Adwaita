@@ -462,6 +462,9 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   if ([colors colorWithKey: @"GnomeThemeDestructiveTextColor"] != nil)
     {
       [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"destructiveColor"];
+      /* Trellis's -tr-error (an invalid entry-row's text) reads
+         systemRedColor: libadwaita's error_color, not pure red. */
+      [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"systemRedColor"];
     }
   [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
   [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
