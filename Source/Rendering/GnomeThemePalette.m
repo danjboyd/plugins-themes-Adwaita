@@ -453,6 +453,16 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   [colors setColor: (highContrast ? [window blendedColorWithFraction: 0.5 ofColor: text]
                      : [window blendedColorWithFraction: (dark ? 0.36 : 0.12) ofColor: black])
             forKey: @"cardShadeColor"];
+  /* libadwaita's row separators in a boxed list: rgba(0,0,6) at 7% over
+     the card, 36% in dark; the outline colour in high contrast. */
+  [colors setColor: (highContrast ? [card blendedColorWithFraction: 0.5 ofColor: text]
+                     : [card blendedColorWithFraction: (dark ? 0.36 : 0.07) ofColor: GnomeThemeColorFromHex (@"#000006")])
+            forKey: @"cardSeparatorColor"];
+  /* The destructive colour by a plain name, for a pack's invalid states. */
+  if ([colors colorWithKey: @"GnomeThemeDestructiveTextColor"] != nil)
+    {
+      [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"destructiveColor"];
+    }
   [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
   [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
   [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];

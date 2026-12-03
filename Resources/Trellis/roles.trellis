@@ -53,7 +53,7 @@
               background-color: -tr-system(cardBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator); }
   .adw-boxed { border-radius: 12px; background-color: -tr-system(cardBackgroundColor, Canvas);
                border: 1px solid -tr-system(cardShadeColor, -tr-separator);
-               -tr-separators: 1px solid -tr-system(cardShadeColor, -tr-separator); }
+               -tr-separators: 1px solid -tr-system(cardSeparatorColor, -tr-separator); }
 
   /* AdwPreferencesGroup: a bold heading, a dim description, 12px down to
      its boxed list. */
