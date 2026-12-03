@@ -194,6 +194,14 @@
   .adw-form-actions-hint { flex-grow: 1; flex-shrink: 1; min-width: 0; align-items: center; gap: 6px; }
   .adw-form-actions-buttons { align-items: center; gap: 12px; flex-shrink: 0; }
 
+  /* GtkShortcutLabel's keycap: a 6px-round key with a faint outline
+     (libadwaita's heavier bottom edge waits on Trellis rounding a border
+     of uneven widths), the label a size smaller. */
+  .adw-kbd { align-self: center; min-width: 20px; min-height: 22px; padding: 0 6px; border-radius: 6px;
+             border: 1px solid -tr-system(cardShadeColor, -tr-separator);
+             justify-content: center; align-items: center; }
+  .adw-kbd-label { font-size: var(--tr-small-font-size); }
+
   /* The captions Trellis moves under a group's boxed list. */
   .adw-group-footer { gap: 2px; margin-top: 6px; }
   /* AdwAlertDialog: 372px wide (300 at least), 24px in, 18px corners; the
@@ -335,6 +343,11 @@
     <row class="adw-form-actions-hint"><slot name="hint"/></row>
     <row class="adw-form-actions-buttons"><slot/></row>
   </row>
+</component>
+
+<component name="kbd" description="A key, as on the keyboard (a keycap)">
+  <prop name="text" type="string" default=""/>
+  <row class="adw-kbd"><label id="tr-kbd-text" class="adw-kbd-label">{text}</label></row>
 </component>
 
 <component name="switch-row" description="An on/off setting: a title (and subtitle) with a switch at the end">
