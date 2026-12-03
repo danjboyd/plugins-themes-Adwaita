@@ -152,7 +152,7 @@
 <component name="tag" description="A short status label on a row">
   <prop name="kind" type="enum" values="neutral, accent, warning, success, error" default="neutral"/>
   <prop name="text" type="string" default=""/>
-  <row class="adw-tag adw-tag-{kind}"><label class="adw-tag-label">{text}</label></row>
+  <row class="adw-tag adw-tag-{kind}"><label id="tr-tag-text" class="adw-tag-label">{text}</label></row>
 </component>
 
 <component name="badge" description="A count">
@@ -180,7 +180,7 @@
   <column class="adw-empty-state">
     <label class="adw-empty-state-icon adw-empty-state-icon-{icon}" icon="{icon}"/>
     <label class="adw-empty-state-title">{title}</label>
-    <label class="adw-empty-state-text" wraps="yes">{text}</label>
+    <label id="tr-empty-state-text" class="adw-empty-state-text" wraps="yes">{text}</label>
     <row class="adw-empty-state-actions"><slot/></row>
   </column>
 </component>
@@ -189,7 +189,7 @@
   <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
   <prop name="text" type="string" default=""/>
   <row class="adw-banner adw-banner-{kind}">
-    <label class="adw-banner-text" wraps="yes">{text}</label>
+    <label id="tr-banner-text" class="adw-banner-text" wraps="yes">{text}</label>
     <row class="adw-banner-actions"><slot/></row>
   </row>
 </component>
