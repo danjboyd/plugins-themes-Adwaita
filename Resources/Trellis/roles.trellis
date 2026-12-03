@@ -45,7 +45,7 @@
      the row draws libadwaita's focus ring (the accent at half) while its
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
-<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
+<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); border-radius: 12px</kind>
 <!-- libadwaita's type styles, against Trellis's 13px base: title is
      .title-1 (181%, heavy), subtitle .title-2 (136%), body-strong
      .heading (bold, body size) and caption .caption (82%). -->
