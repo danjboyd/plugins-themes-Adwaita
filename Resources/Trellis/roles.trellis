@@ -66,6 +66,10 @@
 <kind element="label" name="subtitle">font-size: 20px; font-weight: bold</kind>
 <kind element="label" name="body-strong">font-weight: bold</kind>
 <kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
+<!-- .caption-heading (small, bold) and .dim-label (the secondary text
+     colour; libadwaita's 55% foreground is the palette's dimTextColor). -->
+<kind element="label" name="caption-heading">font-size: var(--tr-small-font-size); font-weight: bold</kind>
+<kind element="label" name="dim">color: -tr-system(dimTextColor, GrayText)</kind>
 
 <!-- Text areas (Trellis bd7644f or later). document: a composer's body,
      flat and filling the window as Geary's, on the view colour, the text
