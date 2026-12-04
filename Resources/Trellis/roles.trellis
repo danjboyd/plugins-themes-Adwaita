@@ -110,6 +110,10 @@
   .adw-row-list-head { align-items: baseline; gap: 6px; margin-bottom: 12px; }
   .adw-row-list-heading { font-weight: bold; }
   .adw-row-list-count { color: -tr-system(dimTextColor, GrayText); }
+  /* heading-end (Trellis 5e9ff8a): an accessory at the heading's end, as
+     AdwPreferencesGroup's header suffix. */
+  .adw-row-list-head-space { flex-grow: 1; }
+  .adw-row-list-head-end { align-items: center; gap: 6px; }
   .adw-list-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
   .adw-list-row-start { align-items: center; gap: 6px; }
   .adw-list-row-end { align-items: center; gap: 6px; }
@@ -120,6 +124,10 @@
   .adw-list-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 2px; }
   .adw-list-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-list-row-meta { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  /* detail (Trellis 5e9ff8a): a wrapping row under the subtitle, for
+     tags, lined up with the title as Geary's chips under a subject.
+     libadwaita's rows have no such part. */
+  .adw-list-row-detail { gap: 6px; flex-wrap: wrap; padding-top: 4px; align-items: center; }
   .adw-list-row-unread-yes .adw-list-row-title { font-weight: bold; }
   .adw-list-row-selected-yes { background-color: Highlight; }
 
@@ -331,7 +339,7 @@
   <prop name="heading" type="string" default=""/>
   <prop name="count" type="string" default=""/>
   <column class="adw-row-list">
-    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label></row>
+    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label><box class="adw-row-list-head-space"/><row class="adw-row-list-head-end"><slot name="heading-end"/></row></row>
     <column class="adw-row-list-rows adw-boxed"><slot/></column>
   </column>
 </component>
@@ -345,7 +353,7 @@
   <prop name="action" type="string" default=""/>
   <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
     <row class="adw-list-row-start"><label class="adw-list-row-icon adw-list-row-icon-{icon}" icon="{icon}"/><slot name="start"/></row>
-    <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label></column>
+    <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label><row class="adw-list-row-detail"><slot name="detail"/></row></column>
     <label class="adw-list-row-meta">{meta}</label>
     <row class="adw-list-row-end"><slot name="end"/></row>
   </row>
