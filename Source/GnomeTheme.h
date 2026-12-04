@@ -112,6 +112,11 @@ void GnomeThemeToolbarPlaceKeptItems(NSView *toolbarView);
 /* Template (symbolic) images: whether `image` is one (-isTemplate, or a
    name ending in "Template" or "-symbolic"), and its shape in `color`. */
 BOOL GnomeThemeImageIsTemplate(NSImage *image);
+/* Marks the representations of the theme's own "-symbolic" images
+   (Resources/ThemeImages), so an unnamed image built from them (Trellis's
+   icon= copies the named image's representations into a new image at its
+   size) is still a template. Called on activation. */
+void GnomeThemeMarkSymbolicThemeImages(NSBundle *bundle);
 /* Overlay scrollbars (GNOME's overlay-scrolling): whether they're in use,
    and drawing one (YES when the scroller is an overlay one). */
 BOOL GnomeThemeUsesOverlayScrollers(void);

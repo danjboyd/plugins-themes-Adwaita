@@ -27,6 +27,21 @@ converted from its Xcursors (Tests/Scripts/import-adwaita-cursors.py):
   GnomeThemeStarred-symbolic.tiff  starred-symbolic
   GnomeThemeNonStarred-symbolic.tiff
                                   non-starred-symbolic
+  mail-attachment-symbolic.tiff    mail-attachment-symbolic
+  sidebar-show-symbolic.tiff       sidebar-show-symbolic
+  format-text-bold-symbolic.tiff   format-text-bold-symbolic
+  format-text-italic-symbolic.tiff
+                                  format-text-italic-symbolic
+  format-text-underline-symbolic.tiff
+                                  format-text-underline-symbolic
+  format-text-strikethrough-symbolic.tiff
+                                  format-text-strikethrough-symbolic
+  view-list-bullet-symbolic.tiff   view-list-bullet-symbolic
+  view-list-ordered-symbolic.tiff  view-list-ordered-symbolic
+  format-indent-more-symbolic.tiff
+                                  format-indent-more-symbolic
+  format-indent-less-symbolic.tiff
+                                  format-indent-less-symbolic
   GSFrameResizeNWSECursor.tiff    cursors/nwse-resize
   GSFrameResizeNESWCursor.tiff    cursors/nesw-resize
 
@@ -58,6 +73,19 @@ license (https://creativecommons.org/licenses/by-sa/4.0/):
   NSDescendingSortIndicator.tiff   pan-down-symbolic
   GnomeThemeBranch-symbolic.tiff   pan-end-symbolic
 
+
+3. Icon under CC0-1.0
+---------------------
+
+Rendered at 16px and 32px from the chain-link icon of GNOME's icon
+development kit (https://gitlab.gnome.org/Teams/Design/icon-development-kit,
+icons/chain-link.svg at commit ec29596a6ed3; by Jakub Steiner), dedicated
+to the public domain under Creative Commons CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/). The SVG is kept,
+unchanged, as Tests/Scripts/icons/chain-link-symbolic.svg.
+
+  Resources/ThemeImages/          icon-development-kit
+  insert-link-symbolic.tiff        chain-link
 
 Changes: each icon was rasterized at 16px and 32px into one TIFF (the
 cursors converted from Xcursor to TIFF) and renamed to the GNUstep image name the theme replaces.

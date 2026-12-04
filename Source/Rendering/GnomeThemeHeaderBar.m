@@ -53,6 +53,8 @@ static const CGFloat GnomeThemeWindowButtonSpacing = 3.0;
 static const CGFloat GnomeThemeWindowButtonCircle = 24.0;
 /* Title: kept this far from the buttons at either end. */
 static const CGFloat GnomeThemeHeaderBarTitleSpacing = 6.0;
+/* libadwaita's --dim-opacity, for the subtitle. */
+static const CGFloat GnomeThemeHeaderBarDimOpacity = 0.55;
 /* With the toolbar in the bar, the title's flexible space keeps this much
    room: a short title, or a long one shortened with "…". Toolbar items go
    into the » menu first. */
@@ -221,6 +223,19 @@ GnomeThemeHeaderBarToolbarEnabled(void)
       return [global boolValue];
     }
   return [(declared ?: registered) boolValue];
+}
+
+/* Whether this toolbar goes in the bar: a Trellis <window-header>'s
+   always does (its items are placed for a header bar, in the theme role
+   pack's header order); any other by the setting above. */
+static BOOL
+GnomeThemeToolbarBelongsInBar(NSToolbar *toolbar)
+{
+  if ([[toolbar identifier] hasPrefix: @"TRHeader."])
+    {
+      return YES;
+    }
+  return GnomeThemeHeaderBarToolbarEnabled ();
 }
 
 BOOL
@@ -877,7 +892,7 @@ GnomeThemeIsCurrent (void)
   NSRect frame = [window frame];
 
   if (hasTitleBar == NO || toolbar == nil || [toolbar isVisible] == NO || [toolbarView superview] != self
-    || _toolbarInBar == GnomeThemeHeaderBarToolbarEnabled ())
+    || _toolbarInBar == GnomeThemeToolbarBelongsInBar (toolbar))
     {
       return;
     }
@@ -946,7 +961,7 @@ GnomeThemeIsCurrent (void)
 
 - (void) addToolbarView: (NSView *)toolbarView
 {
-  if (hasTitleBar == NO || GnomeThemeHeaderBarToolbarEnabled () == NO)
+  if (hasTitleBar == NO || GnomeThemeToolbarBelongsInBar ([window toolbar]) == NO)
     {
       NSToolbar *toolbar = [window toolbar];
 
@@ -1310,17 +1325,36 @@ GnomeThemeHeaderBarTitle(NSWindow *window, NSString **folder)
     }
 }
 
+/* Draws a line of the title whose top is `top` below the bar's top:
+   GTK places a label by the font's ascent and descent, not the line with
+   its leading. */
+static void
+GnomeThemeHeaderBarDrawLine(NSString *line, NSDictionary *attributes, NSFont *font,
+                            NSRect bar, CGFloat x, CGFloat top)
+{
+  NSSize size = [line sizeWithAttributes: attributes];
+  CGFloat extent = [font ascender] - [font descender];
+  CGFloat baseline = NSMaxY (bar) - top - [font ascender];
+
+  [line drawAtPoint: NSMakePoint (x, baseline + [font descender] - (size.height - extent))
+     withAttributes: attributes];
+}
+
 - (void) drawTitleInRect: (NSRect)bar
 {
   NSString *folder = nil;
   NSString *title = GnomeThemeHeaderBarTitle (window, &folder);
-  NSFont *font = [GnomeThemeCurrentSettings () boldInterfaceFont] ?: [NSFont boldSystemFontOfSize: 0.0];
-  NSDictionary *attributes;
+  NSString *subtitle = [window respondsToSelector: @selector(subtitle)]
+    ? [(id)window subtitle] : nil;
+  GnomeThemeSettings *settings = GnomeThemeCurrentSettings ();
+  NSFont *font = [settings boldInterfaceFont] ?: [NSFont boldSystemFontOfSize: 0.0];
+  NSFont *subtitleFont = nil;
+  NSColor *color = GnomeThemeHeaderBarTextColor (window);
+  NSDictionary *attributes, *subtitleAttributes = nil;
   CGFloat minX = _startLimit + GnomeThemeHeaderBarTitleSpacing;
   CGFloat maxX = _endLimit - GnomeThemeHeaderBarTitleSpacing;
-  NSSize size;
-  CGFloat x;
-  CGFloat baseline;
+  NSSize size, subtitleSize = NSZeroSize;
+  CGFloat width, x, extent, subtitleExtent = 0.0, top;
 
   [self titleLimitsWithToolbar: &minX : &maxX];
   if (isTitled == NO || [title length] == 0 || maxX <= minX)
@@ -1330,20 +1364,51 @@ GnomeThemeHeaderBarTitle(NSWindow *window, NSString **folder)
     }
   attributes = [NSDictionary dictionaryWithObjectsAndKeys:
                                font, NSFontAttributeName,
-                               GnomeThemeHeaderBarTextColor (window), NSForegroundColorAttributeName,
+                               color, NSForegroundColorAttributeName,
                                nil];
   title = [self fittedTitle: title attributes: attributes width: maxX - minX];
   size = [title sizeWithAttributes: attributes];
+  extent = [font ascender] - [font descender];
+
+  /* AdwWindowTitle's subtitle (-[NSWindow subtitle]): a line below the
+     title, a size smaller (`font-size: smaller`, 1/1.2), regular, at
+     libadwaita's dim opacity, the two lines centred together. */
+  if ([subtitle isKindOfClass: [NSString class]] && [subtitle length] > 0)
+    {
+      NSFont *regular = [settings interfaceFont] ?: [NSFont systemFontOfSize: 0.0];
+
+      subtitleFont = [NSFont fontWithName: [regular fontName] size: [font pointSize] / 1.2]
+        ?: [NSFont systemFontOfSize: [font pointSize] / 1.2];
+      subtitleAttributes = [NSDictionary dictionaryWithObjectsAndKeys:
+                                           subtitleFont, NSFontAttributeName,
+                                           [[NSColor windowBackgroundColor]
+                                             blendedColorWithFraction: GnomeThemeHeaderBarDimOpacity
+                                                              ofColor: color], NSForegroundColorAttributeName,
+                                           nil];
+      subtitle = [self fittedTitle: subtitle attributes: subtitleAttributes width: maxX - minX];
+      subtitleSize = [subtitle sizeWithAttributes: subtitleAttributes];
+      subtitleExtent = [subtitleFont ascender] - [subtitleFont descender];
+    }
+  else
+    {
+      subtitle = nil;
+    }
 
   /* Centred on the window, as GTK centres it, unless the buttons at one
-     end are in the way. Vertically GTK centres the font's ascent and
-     descent, not the line with its leading. */
-  x = floor (NSMidX (bar) - size.width / 2.0);
-  x = MAX (minX, MIN (x, maxX - size.width));
-  baseline = NSMaxY (bar) - floor ((NSHeight (bar) - ([font ascender] - [font descender])) / 2.0 + [font ascender]);
-  [title drawAtPoint: NSMakePoint (x, baseline + [font descender] - (size.height - ([font ascender] - [font descender])))
-      withAttributes: attributes];
-  [self setTitleFolder: folder inRect: NSMakeRect (x, NSMinY (bar), size.width, NSHeight (bar))];
+     end are in the way; a subtitle is centred under the title. */
+  width = MAX (size.width, subtitleSize.width);
+  x = floor (NSMidX (bar) - width / 2.0);
+  x = MAX (minX, MIN (x, maxX - width));
+  top = floor ((NSHeight (bar) - (extent + subtitleExtent)) / 2.0);
+  GnomeThemeHeaderBarDrawLine (title, attributes, font, bar,
+                               x + floor ((width - size.width) / 2.0), top);
+  if (subtitle != nil)
+    {
+      GnomeThemeHeaderBarDrawLine (subtitle, subtitleAttributes, subtitleFont, bar,
+                                   x + floor ((width - subtitleSize.width) / 2.0),
+                                   top + ceil (extent));
+    }
+  [self setTitleFolder: folder inRect: NSMakeRect (x, NSMinY (bar), width, NSHeight (bar))];
 }
 
 - (void) drawRect: (NSRect)rect
@@ -2553,4 +2618,45 @@ GnomeThemeHeaderBarGiveTitleRoom(NSView *toolbarView)
   return newButton;
 }
 
+@end
+
+/* AppKit's -[NSWindow subtitle] (macOS 11), which libs-gui doesn't have:
+   the header bar draws it under the title, as AdwWindowTitle's subtitle.
+   Added only where NSWindow has no such methods, so a libs-gui that gets
+   them keeps its own; an app asks -respondsToSelector: first, as other
+   themes don't have it. */
+static char GnomeThemeWindowSubtitleKey;
+
+static NSString *
+GnomeThemeWindowSubtitle(id self, SEL _cmd)
+{
+  return objc_getAssociatedObject (self, &GnomeThemeWindowSubtitleKey) ?: @"";
+}
+
+static void
+GnomeThemeWindowSetSubtitle(id self, SEL _cmd, NSString *subtitle)
+{
+  NSView *frameView = [[(NSWindow *)self contentView] superview];
+
+  objc_setAssociatedObject (self, &GnomeThemeWindowSubtitleKey,
+                            [subtitle length] > 0 ? subtitle : nil,
+                            OBJC_ASSOCIATION_COPY_NONATOMIC);
+  [frameView setNeedsDisplay: YES];
+}
+
+@interface GnomeThemeWindowSubtitleInstaller : NSObject
+@end
+
+@implementation GnomeThemeWindowSubtitleInstaller
++ (void) load
+{
+  Class windowClass = [NSWindow class];
+
+  if (class_getInstanceMethod (windowClass, @selector(subtitle)) == NULL
+    && class_getInstanceMethod (windowClass, @selector(setSubtitle:)) == NULL)
+    {
+      class_addMethod (windowClass, @selector(subtitle), (IMP)GnomeThemeWindowSubtitle, "@@:");
+      class_addMethod (windowClass, @selector(setSubtitle:), (IMP)GnomeThemeWindowSetSubtitle, "v@:@");
+    }
+}
 @end

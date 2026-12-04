@@ -427,6 +427,7 @@ GnomeThemeTruncatedTitle(NSString *title, NSDictionary *attributes, CGFloat widt
   GnomeThemeForgetOriginalMethods ();
   [super activate];
   GnomeThemeForgetOriginalMethods ();
+  GnomeThemeMarkSymbolicThemeImages ([self bundle]);
   [center addObserver: self
              selector: @selector(windowNeedsMainMenu:)
                  name: NSWindowDidBecomeKeyNotification

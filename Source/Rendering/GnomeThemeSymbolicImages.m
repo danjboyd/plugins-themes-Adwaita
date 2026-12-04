@@ -39,6 +39,57 @@
 @end
 
 static char GnomeThemeTintedImagesKey;
+static char GnomeThemeTemplateRepKey;
+
+/* A template image's representations carry a mark, so a new image made
+   from them (no name, and no -isTemplate on libs-gui 0.32) is one too. */
+static void
+GnomeThemeMarkTemplateReps(NSImage *image)
+{
+  NSEnumerator *enumerator = [[image representations] objectEnumerator];
+  NSImageRep *rep;
+
+  while ((rep = [enumerator nextObject]) != nil)
+    {
+      if (objc_getAssociatedObject (rep, &GnomeThemeTemplateRepKey) == nil)
+        {
+          objc_setAssociatedObject (rep, &GnomeThemeTemplateRepKey, @YES,
+                                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+}
+
+static BOOL
+GnomeThemeImageHasTemplateReps(NSImage *image)
+{
+  NSArray *reps = [image representations];
+
+  return [reps count] > 0
+    && objc_getAssociatedObject ([reps objectAtIndex: 0], &GnomeThemeTemplateRepKey) != nil;
+}
+
+void
+GnomeThemeMarkSymbolicThemeImages(NSBundle *bundle)
+{
+  NSString *dir = [[bundle resourcePath] stringByAppendingPathComponent: @"ThemeImages"];
+  NSEnumerator *enumerator = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] objectEnumerator];
+  NSString *file;
+
+  while ((file = [enumerator nextObject]) != nil)
+    {
+      NSString *name = [file stringByDeletingPathExtension];
+
+      if ([name hasSuffix: @"-symbolic"])
+        {
+          NSImage *image = [NSImage imageNamed: name];
+
+          if (image != nil)
+            {
+              GnomeThemeMarkTemplateReps (image);
+            }
+        }
+    }
+}
 
 /* GNUstep images the theme replaces with GNOME symbolic icons, under
    their GNUstep names (Resources/ThemeImages): drawn as templates, in the
@@ -70,6 +121,10 @@ GnomeThemeImageIsTemplate(NSImage *image)
       return YES;
     }
   name = [image name];
+  if (name == nil)
+    {
+      return GnomeThemeImageHasTemplateReps (image);
+    }
   /* libs-gui's » for a toolbar's overflow is black on clear, a shape
      like a symbolic icon's: in the text colour, it shows on the dark
      style's header bar and toolbars (#83). */
@@ -231,7 +286,7 @@ GnomeThemeTintedImage(NSImage *image, NSColor *color)
 }
 
 /* Whether the control is in a toolbar shown in the header bar. */
-static BOOL
+BOOL
 GnomeThemeViewIsInHeaderBarToolbar(NSView *controlView)
 {
   NSView *view;
