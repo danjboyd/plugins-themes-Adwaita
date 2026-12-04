@@ -72,7 +72,12 @@
 <!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
      small system font, which Trellis takes by default, is only 1pt
      smaller under the theme (it serves small controls). -->
-<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark)</theme-tokens>
+<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
+<!-- AdwAvatar's 14 colours (Trellis 48a04bd picks one from the name as
+     libadwaita does). libadwaita draws each as a top-to-bottom gradient;
+     Trellis has no gradients, so each is the darker end, the one its text
+     colour was chosen against. The same in the dark style. -->
+<theme-tokens>--tr-avatar-1: #337fdc; --tr-avatar-1-text: #cfe1f5; --tr-avatar-2: #0f9ac8; --tr-avatar-2-text: #caeaf2; --tr-avatar-3: #29ae74; --tr-avatar-3-text: #cef8d8; --tr-avatar-4: #6ab85b; --tr-avatar-4-text: #e6f9d7; --tr-avatar-5: #d29d09; --tr-avatar-5-text: #f9f4e1; --tr-avatar-6: #d68400; --tr-avatar-6-text: #ffead1; --tr-avatar-7: #ed5b00; --tr-avatar-7-text: #ffe5c5; --tr-avatar-8: #e62d42; --tr-avatar-8-text: #f8d2ce; --tr-avatar-9: #e33b6a; --tr-avatar-9-text: #fac7de; --tr-avatar-10: #9945b5; --tr-avatar-10-text: #e7c2e8; --tr-avatar-11: #7a59ca; --tr-avatar-11-text: #d5d2f5; --tr-avatar-12: #b08952; --tr-avatar-12-text: #f2eade; --tr-avatar-13: #785336; --tr-avatar-13-text: #e5d6ca; --tr-avatar-14: #6e6d71; --tr-avatar-14-text: #d8d7d3</theme-tokens>
 
 <style>
   /* .card and the boxed list: a raised surface, 12px corners. libadwaita
@@ -104,6 +109,10 @@
   .adw-list-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
   .adw-list-row-start { align-items: center; gap: 6px; }
   .adw-list-row-end { align-items: center; gap: 6px; }
+  /* AdwActionRow's prefix icon: 16px, the text's colour. action= makes
+     the whole row activatable (Trellis 48a04bd or later). */
+  .adw-list-row-icon { width: 16px; height: 16px; }
+  .adw-list-row-icon- { display: none; }
   .adw-list-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 2px; }
   .adw-list-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-list-row-meta { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
@@ -313,8 +322,9 @@
   <prop name="meta" type="string" default=""/>
   <prop name="unread" type="boolean" default="no"/>
   <prop name="selected" type="boolean" default="no"/>
+  <prop name="action" type="string" default=""/>
   <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
-    <row class="adw-list-row-start"><slot name="start"/></row>
+    <row class="adw-list-row-start"><label class="adw-list-row-icon adw-list-row-icon-{icon}" icon="{icon}"/><slot name="start"/></row>
     <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label></column>
     <label class="adw-list-row-meta">{meta}</label>
     <row class="adw-list-row-end"><slot name="end"/></row>
