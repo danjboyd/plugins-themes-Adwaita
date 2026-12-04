@@ -256,6 +256,11 @@
   .adw-nav-item-icon { width: 16px; height: 16px; }
   .adw-nav-item-icon- { display: none; }
   .adw-nav-item-space { flex-grow: 1; }
+  /* In a narrow sidebar the title gives way (ellipsised), never the badge
+     or the key hint. */
+  .adw-nav-item-title { flex-shrink: 1; min-width: 0; }
+  .adw-nav-item-badge-box { flex-shrink: 0; }
+  .adw-nav-item-key { flex-shrink: 0; }
   .adw-nav-item-badge { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-nav-item-badge- { display: none; }
   /* badge-kind="accent" (a count that needs you, Trellis 023225a): the
