@@ -36,7 +36,11 @@ ICONS = {
     "format-text-strikethrough-symbolic": "format-text-strikethrough-symbolic",
     "view-list-bullet-symbolic": "view-list-bullet-symbolic",
     "view-list-ordered-symbolic": "view-list-ordered-symbolic",
-    "insert-link-symbolic": "insert-link-symbolic",
+    # adwaita-icon-theme's insert-link-symbolic isn't a chain (it's a
+    # line with an arrow under it, easily read as strikethrough), so the
+    # link button uses GNOME's icon-development-kit chain-link instead, as
+    # GNOME apps that need one bundle it (CC0; Tests/Scripts/icons).
+    "insert-link-symbolic": "./icons/chain-link-symbolic.svg",
     "format-indent-more-symbolic": "format-indent-more-symbolic",
     "format-indent-less-symbolic": "format-indent-less-symbolic",
 }
@@ -66,7 +70,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for image, icon in ICONS.items():
-            svg = find_svg(args.icons, icon)
+            if icon.startswith("./"):
+                svg = Path(__file__).resolve().parent / icon
+            else:
+                svg = find_svg(args.icons, icon)
             pages = []
             for size, dpi in ((16, 72), (32, 144)):
                 png = tmp / f"{image}-{size}.png"
