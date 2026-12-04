@@ -49,6 +49,10 @@
      the row draws libadwaita's focus ring (the accent at half) while its
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
+<!-- <split kind="sidebar">: the whole side pane carries libadwaita's
+     sidebar colour, as AdwNavigationSplitView's sidebar does; a
+     nav-sidebar in it is the same colour. -->
+<kind element="split-pane" name="sidebar">background-color: -tr-system(sidebarBackgroundColor, -tr-window-background)</kind>
 <kind element="entry-row" name="focus">border-color: -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
 <!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
      title is .title-1 (181%, heavy), subtitle .title-2 (136%),
