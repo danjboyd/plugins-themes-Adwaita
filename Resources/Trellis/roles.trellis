@@ -206,14 +206,18 @@
 
   /* The captions Trellis moves under a group's boxed list. */
   .adw-group-footer { gap: 2px; margin-top: 6px; }
-  /* AdwAlertDialog: 372px wide (300 at least), 24px in, 18px corners; the
-     heading and body centred, the responses in a row along the bottom. */
-  .adw-dialog { width: 372px; gap: 12px; padding: 24px; border-radius: 18px;
+  /* AdwAlertDialog: 372px wide (300 at least), 18px corners; the heading
+     32px down and 10px over the body, both centred; the responses 21px
+     under the message and 24px from the edges. (libadwaita's responses
+     share the row equally, 44px tall with 12px corners; Trellis styles
+     the dialog's buttons with the app's stylesheet only, so the pack
+     can't size them yet.) */
+  .adw-dialog { width: 372px; gap: 10px; padding: 32px 24px 24px 24px; border-radius: 18px;
                 background-color: -tr-system(dialogBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator); }
   .adw-dialog-title { font-size: var(--tr-title-font-size); font-weight: bold; text-align: center; }
   .adw-dialog-text { text-align: center; }
-  .adw-dialog-content { gap: 6px; }
-  .adw-dialog-actions { justify-content: center; gap: 12px; margin-top: 12px; }
+  .adw-dialog-content { gap: 6px; margin-top: 8px; }
+  .adw-dialog-actions { justify-content: center; gap: 12px; margin-top: 11px; }
 
   /* .navigation-sidebar: rows 6px in from the sidebar's sides, 6px
      corners, the selected one shaded (not the accent); a count dim at the
