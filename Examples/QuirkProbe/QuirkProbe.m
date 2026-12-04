@@ -3702,7 +3702,8 @@ QuirkProbeShownRed (NSColor *color)
 {
   NSArray *names = [NSArray arrayWithObjects: @"common_Home", @"common_Mount", @"common_Unmount",
     @"GnomeThemeStarred-symbolic", @"GnomeThemeNonStarred-symbolic", @"NSAscendingSortIndicator",
-    @"NSDescendingSortIndicator", @"GnomeThemeBranch-symbolic", nil];
+    @"NSDescendingSortIndicator", @"GnomeThemeBranch-symbolic", @"mail-attachment-symbolic",
+    @"sidebar-show-symbolic", nil];
   NSMutableArray *missing = [NSMutableArray array];
   NSEnumerator *enumerator = [names objectEnumerator];
   NSString *name;
@@ -8756,6 +8757,45 @@ QuirkProbeStripedBitmap (NSInteger pixels, BOOL striped)
     }
 }
 
+/* Trellis's icon="attach" and icon="sidebar-show" find GNOME's
+   mail-attachment-symbolic and sidebar-show-symbolic in the theme, and
+   copy the named image's representations into a new image at the
+   button's size. That unnamed copy is still a template, so it's tinted
+   (light on the dark style); before, it drew in the icon's own grey. */
+- (void) checkTrellisIconTemplates
+{
+  typedef BOOL (*TemplateFunction)(NSImage *);
+  TemplateFunction isTemplate = (TemplateFunction)dlsym (RTLD_DEFAULT, "GnomeThemeImageIsTemplate");
+  NSArray *names = [NSArray arrayWithObjects: @"mail-attachment-symbolic", @"sidebar-show-symbolic", nil];
+  NSEnumerator *enumerator = [names objectEnumerator];
+  NSMutableString *detail = [NSMutableString string];
+  NSString *name;
+  BOOL ok = (isTemplate != NULL);
+
+  while ((name = [enumerator nextObject]) != nil)
+    {
+      NSImage *image = [NSImage imageNamed: name];
+      NSImage *copy = [[NSImage alloc] initWithSize: NSMakeSize (14, 14)];
+      BOOL named, unnamed;
+
+      [copy addRepresentations: [image representations]];
+      named = (image != nil && isTemplate != NULL && isTemplate (image));
+      unnamed = (image != nil && isTemplate != NULL && isTemplate (copy));
+      [detail appendFormat: @"%@%@%@; ", name, named ? @" template" : @" not a template",
+        unnamed ? @", copy template" : @", copy not a template"];
+      ok = ok && named && unnamed;
+      RELEASE (copy);
+    }
+  if (ok)
+    {
+      [self pass: @"trellis-icon-templates" detail: detail];
+    }
+  else
+    {
+      [self fail: @"trellis-icon-templates" detail: detail];
+    }
+}
+
 /* The About panel's icon, drawn, measured with `test`: the panel shown
    with `options`, then closed. */
 static QuirkProbeInk
@@ -10730,6 +10770,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
+  [self checkTrellisIconTemplates];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];
@@ -10856,6 +10897,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
+  [self checkTrellisIconTemplates];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];

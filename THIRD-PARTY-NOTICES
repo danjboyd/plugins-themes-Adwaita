@@ -27,6 +27,8 @@ converted from its Xcursors (Tests/Scripts/import-adwaita-cursors.py):
   GnomeThemeStarred-symbolic.tiff  starred-symbolic
   GnomeThemeNonStarred-symbolic.tiff
                                   non-starred-symbolic
+  mail-attachment-symbolic.tiff    mail-attachment-symbolic
+  sidebar-show-symbolic.tiff       sidebar-show-symbolic
   GSFrameResizeNWSECursor.tiff    cursors/nwse-resize
   GSFrameResizeNESWCursor.tiff    cursors/nesw-resize
 

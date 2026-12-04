@@ -25,6 +25,10 @@ ICONS = {
     "NSAscendingSortIndicator": "pan-up-symbolic",
     "NSDescendingSortIndicator": "pan-down-symbolic",
     "GnomeThemeBranch-symbolic": "pan-end-symbolic",
+    # Under their own names, for Trellis's icon="attach" and
+    # icon="sidebar-show" (TRIcon looks the GNOME name up first).
+    "mail-attachment-symbolic": "mail-attachment-symbolic",
+    "sidebar-show-symbolic": "sidebar-show-symbolic",
 }
 
 
