@@ -480,6 +480,13 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   /* AdwBanner: the accent at 30% over the window, the window's text. */
   [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: accent] forKey: @"bannerBackgroundColor"];
   [colors setColor: text forKey: @"bannerTextColor"];
+  /* A marked range in a Trellis text area (--tr-mark: an agent's edit, a
+     search match): the accent over the view, lighter than a selection
+     (50% in the light style) so the two stay apart; the text keeps its
+     colour. libadwaita has no mark colour of its own. */
+  [colors setColor: [[colors colorWithKey: @"textBackgroundColor"]
+                      blendedColorWithFraction: (dark ? 0.35 : 0.22) ofColor: accent]
+            forKey: @"markBackgroundColor"];
   [colors setColor: [window blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
             forKey: @"dimTextColor"];
 }

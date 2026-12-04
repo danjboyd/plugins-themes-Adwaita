@@ -57,6 +57,13 @@
 <kind element="label" name="subtitle">font-size: 20px; font-weight: bold</kind>
 <kind element="label" name="body-strong">font-weight: bold</kind>
 <kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
+
+<!-- Text areas (Trellis bd7644f or later). document: a composer's body,
+     flat and filling the window as Geary's, on the view colour, the text
+     12px in (the boxed list's row inset, so it lines up with the rows
+     above). quote: quoted text, dim as .dim-label, on the same 12px inset. -->
+<kind element="textarea" name="document">background-color: -tr-system(textBackgroundColor, Canvas); padding: 12px</kind>
+<kind element="textarea" name="quote">color: -tr-system(dimTextColor, GrayText); padding: 0 12px</kind>
 <!-- GtkSwitch's size; the theme's drawSwitchInRect: draws the pill. -->
 <kind element="switch" name="default">-tr-size: 48 26</kind>
 
@@ -65,7 +72,7 @@
 <!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
      small system font, which Trellis takes by default, is only 1pt
      smaller under the theme (it serves small controls). -->
-<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px</theme-tokens>
+<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark)</theme-tokens>
 
 <style>
   /* .card and the boxed list: a raised surface, 12px corners. libadwaita
