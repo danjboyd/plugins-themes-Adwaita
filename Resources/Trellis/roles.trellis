@@ -22,6 +22,9 @@
 <kind element="button" name="destructive">-tr-theme-style: destructive</kind>
 <kind element="button" name="flat">-tr-theme-style: flat</kind>
 <kind element="button" name="pill">-tr-theme-style: pill</kind>
+<!-- A filter chip (a pill with checked=) that is on: accent-filled, as
+     libadwaita's .pill.suggested-action. Trellis b67ffc0 or later. -->
+<kind element="button" name="pill-checked">-tr-theme-style: accent-pill</kind>
 <kind element="button" name="undo">-tr-theme-style: flat</kind>
 <kind element="button" name="secondary"/>
 <kind element="button" name="close"/>

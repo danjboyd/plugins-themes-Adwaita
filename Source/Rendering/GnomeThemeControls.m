@@ -30,6 +30,12 @@
 #import <objc/runtime.h>
 #import <math.h>
 
+/* Implemented below: an entry's libadwaita style ("invalid"). */
+@interface NSTextField (GnomeThemeStyle)
+- (void) setGSThemeStyle: (NSString *)style;
+- (NSString *) GSThemeStyle;
+@end
+
 /* GSToolbarButton, private to libs-gui. */
 @protocol GnomeThemeToolbarButton
 - (NSToolbarItem *) toolbarItem;
@@ -1917,9 +1923,10 @@ static char GnomeThemeButtonStyleKey;
 - (void) setGSThemeStyle: (NSString *)style
 {
   /* libadwaita's button styles: "accent" (.suggested-action),
-     "destructive" (.destructive-action), "flat" (.flat) and "pill"
-     (.pill). Trellis's role packs set them for button kinds. */
-  if ([[NSSet setWithObjects: @"accent", @"destructive", @"flat", @"pill", nil]
+     "destructive" (.destructive-action), "flat" (.flat), "pill" (.pill)
+     and "accent-pill" (.pill.suggested-action: a filter chip that's on).
+     Trellis's role packs set them for button kinds. */
+  if ([[NSSet setWithObjects: @"accent", @"destructive", @"flat", @"pill", @"accent-pill", nil]
         containsObject: style] == NO)
     {
       style = nil;
@@ -2014,11 +2021,22 @@ GnomeThemeViewIsInAlert(NSView *view)
   return alertPanel != Nil && [[view window] isKindOfClass: alertPanel];
 }
 
+/* Drawn in the accent colour: "accent", and "accent-pill" (a filter
+   chip that's on). */
 BOOL
 GnomeThemeButtonCellHasAccentStyle(NSCell *cell)
 {
-  return [cell isKindOfClass: [NSButtonCell class]]
-    && [[(NSButtonCell *)cell GSThemeStyle] isEqualToString: @"accent"];
+  NSString *style = [cell isKindOfClass: [NSButtonCell class]]
+    ? [(NSButtonCell *)cell GSThemeStyle] : nil;
+
+  return [style isEqualToString: @"accent"] || [style isEqualToString: @"accent-pill"];
+}
+
+/* Round-ended and pill-sized: "pill" and "accent-pill". */
+static BOOL
+GnomeThemeButtonStyleIsPill(NSString *style)
+{
+  return [style isEqualToString: @"pill"] || [style isEqualToString: @"accent-pill"];
 }
 
 static BOOL
@@ -2031,7 +2049,10 @@ GnomeThemeViewHasAccentButton(NSView *view)
     {
       return NO;
     }
-  if ([view isKindOfClass: [NSButton class]] && GnomeThemeButtonCellHasAccentStyle ([(NSButton *)view cell]))
+  /* The window's suggested action; a filter chip that's on (an accent
+     pill) isn't one, so the default button keeps its look. */
+  if ([view isKindOfClass: [NSButton class]] && [[(NSButton *)view cell] isKindOfClass: [NSButtonCell class]]
+      && [[(NSButtonCell *)[(NSButton *)view cell] GSThemeStyle] isEqualToString: @"accent"])
     {
       return YES;
     }
@@ -2237,7 +2258,7 @@ GnomeThemeDrawTabLabel(NSString *label,
     ? [(NSButtonCell *)cell GSThemeStyle] : nil;
 
   /* libadwaita's .pill: fully round ends. */
-  if ([themeStyle isEqualToString: @"pill"])
+  if (GnomeThemeButtonStyleIsPill (themeStyle))
     {
       radius = floor (buttonRect.size.height / 2.0);
     }
@@ -6008,7 +6029,7 @@ GnomeThemeIsDropDownComboBox(id view)
       size.width = MAX (size.width, ceil (labelSize.width + bezel + insets + slack));
       size.height = MAX (size.height, ceil (labelSize.height + verticalPadding));
 
-      if ([[cell GSThemeStyle] isEqualToString: @"pill"])
+      if (GnomeThemeButtonStyleIsPill ([cell GSThemeStyle]))
         {
           /* A pill (a suggestion chip in a pane): 30pt tall, 14pt either
              side of its label, as GNOME's compact pills. */
