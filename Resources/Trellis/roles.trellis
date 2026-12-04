@@ -266,7 +266,7 @@
   .adw-nav-item-space { flex-grow: 1; }
   /* In a narrow sidebar the title gives way (ellipsised), never the badge
      or the key hint. */
-  .adw-nav-item-title { flex-shrink: 1; min-width: 0; }
+  .adw-nav-item-title { flex-shrink: 1; min-width: 0; text-align: left; }
   .adw-nav-item-badge-box { flex-shrink: 0; }
   .adw-nav-item-key { flex-shrink: 0; }
   .adw-nav-item-badge { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
