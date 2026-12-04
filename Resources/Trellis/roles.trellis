@@ -49,7 +49,7 @@
      the row draws libadwaita's focus ring (the accent at half) while its
      field is being edited. -->
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
-<kind element="entry-row" name="focus">border: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
+<kind element="entry-row" name="focus">border-color: -tr-system(keyboardFocusIndicatorColor, AccentColor)</kind>
 <!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
      title is .title-1 (181%, heavy), subtitle .title-2 (136%),
      body-strong .heading (bold, body size) and caption .caption (82%). -->
@@ -126,20 +126,25 @@
      above the value, inside the row; the field draws bare (the
      entry-field kind below) and the row takes the focus ring (the
      entry-row focus kind). 58px tall, as libadwaita's. */
-  .adw-entry-row { align-items: center; gap: 8px; min-height: 58px; padding: 6px 12px 7px 12px; border-radius: 12px; }
+  .adw-entry-row { align-items: center; gap: 8px; min-height: 54px; padding: 4px 10px 5px 10px; border-radius: 12px; }
   .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
   .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   /* The focus ring follows the boxed list's shape: only the list's outer
      corners are rounded (12px), the top of its first row and the bottom
      of its last. */
-  .adw-entry-row-wrap { border-radius: 0; }
+  /* The ring's 2px border is always there, transparent until focus
+     colours it (the focus kind sets only border-color, which paints and
+     doesn't lay out), so focusing a row moves nothing. libadwaita's ring
+     is an outline that takes no space; Trellis doesn't draw outlines. The
+     row inside has 2px less padding and 4px less height to make room. */
+  .adw-entry-row-wrap { border-radius: 0; border: 2px solid transparent; }
   .adw-entry-row-wrap:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
   .adw-entry-row-wrap:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
   /* layout="inline" (Mail's compose headers, Geary's look): the title
      beside the field, dim and vertically centred, in a 46px row. Trellis
      lines a group's inline titles up in one column. */
-  .adw-entry-row-layout-inline { min-height: 46px; padding: 4px 12px; }
+  .adw-entry-row-layout-inline { min-height: 42px; padding: 2px 10px; }
   .adw-entry-row-layout-inline .adw-entry-row-main { flex-direction: row; align-items: center; gap: 12px; }
   .adw-entry-row-layout-inline .adw-entry-row-label { font-size: var(--tr-font-size); min-width: 56px; flex-shrink: 0; }
   .adw-entry-row-end { align-items: center; gap: 6px; }
