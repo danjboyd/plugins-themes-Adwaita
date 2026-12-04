@@ -29,6 +29,16 @@ ICONS = {
     # icon="sidebar-show" (TRIcon looks the GNOME name up first).
     "mail-attachment-symbolic": "mail-attachment-symbolic",
     "sidebar-show-symbolic": "sidebar-show-symbolic",
+    # A rich text area's format bar (Mail's composer).
+    "format-text-bold-symbolic": "format-text-bold-symbolic",
+    "format-text-italic-symbolic": "format-text-italic-symbolic",
+    "format-text-underline-symbolic": "format-text-underline-symbolic",
+    "format-text-strikethrough-symbolic": "format-text-strikethrough-symbolic",
+    "view-list-bullet-symbolic": "view-list-bullet-symbolic",
+    "view-list-ordered-symbolic": "view-list-ordered-symbolic",
+    "insert-link-symbolic": "insert-link-symbolic",
+    "format-indent-more-symbolic": "format-indent-more-symbolic",
+    "format-indent-less-symbolic": "format-indent-less-symbolic",
 }
 
 

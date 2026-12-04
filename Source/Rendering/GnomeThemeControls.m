@@ -6049,6 +6049,18 @@ GnomeThemeIsDropDownComboBox(id view)
           size.height = MAX (size.height, 34.0);
         }
     }
+  else if ([cell imagePosition] == NSImageOnly
+           || ([[cell title] length] == 0 && [cell imagePosition] != NSNoImage))
+    {
+      /* An icon-only button is libadwaita's .image-button: at least 24pt
+         plus 5pt either side, so a 16pt symbolic icon sits in a 34pt
+         square (a format bar's toggles, a header bar's icon buttons);
+         libs-gui's own size is wider than it is tall. */
+      NSSize imageSize = [[cell image] size];
+
+      size.width = MAX (34.0, ceil (imageSize.width + 18.0));
+      size.height = MAX (34.0, ceil (imageSize.height + 18.0));
+    }
 
   return size;
 }

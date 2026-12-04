@@ -8796,6 +8796,34 @@ QuirkProbeStripedBitmap (NSInteger pixels, BOOL striped)
     }
 }
 
+/* An icon-only button is libadwaita's .image-button: a 16pt symbolic
+   icon in a 34pt square, bordered or flat (a format bar's toggles). */
+- (void) checkImageButtonSize
+{
+  NSImage *image = [NSImage imageNamed: @"format-text-bold-symbolic"];
+  NSButton *bordered = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (0, 0, 10, 10)]);
+  NSButton *flat = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (0, 0, 10, 10)]);
+  NSSize a, b;
+
+  [bordered setBezelStyle: NSRoundedBezelStyle];
+  [bordered setImage: image];
+  [bordered setImagePosition: NSImageOnly];
+  [flat setBordered: NO];
+  [flat setImage: image];
+  [flat setImagePosition: NSImageOnly];
+  a = [[bordered cell] cellSize];
+  b = [[flat cell] cellSize];
+  if (image != nil && a.width == 34 && a.height == 34 && b.width == 34 && b.height == 34)
+    {
+      [self pass: @"image-button-size" detail: @"bordered and flat 34x34"];
+    }
+  else
+    {
+      [self fail: @"image-button-size" detail: [NSString stringWithFormat: @"image %@; bordered %gx%g, flat %gx%g",
+        image != nil ? @"found" : @"missing", a.width, a.height, b.width, b.height]];
+    }
+}
+
 /* The About panel's icon, drawn, measured with `test`: the panel shown
    with `options`, then closed. */
 static QuirkProbeInk
@@ -10771,6 +10799,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
   [self checkTrellisIconTemplates];
+  [self checkImageButtonSize];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];
@@ -10898,6 +10927,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
   [self checkTrellisIconTemplates];
+  [self checkImageButtonSize];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];

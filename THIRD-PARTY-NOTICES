@@ -29,6 +29,20 @@ converted from its Xcursors (Tests/Scripts/import-adwaita-cursors.py):
                                   non-starred-symbolic
   mail-attachment-symbolic.tiff    mail-attachment-symbolic
   sidebar-show-symbolic.tiff       sidebar-show-symbolic
+  format-text-bold-symbolic.tiff   format-text-bold-symbolic
+  format-text-italic-symbolic.tiff
+                                  format-text-italic-symbolic
+  format-text-underline-symbolic.tiff
+                                  format-text-underline-symbolic
+  format-text-strikethrough-symbolic.tiff
+                                  format-text-strikethrough-symbolic
+  view-list-bullet-symbolic.tiff   view-list-bullet-symbolic
+  view-list-ordered-symbolic.tiff  view-list-ordered-symbolic
+  insert-link-symbolic.tiff        insert-link-symbolic
+  format-indent-more-symbolic.tiff
+                                  format-indent-more-symbolic
+  format-indent-less-symbolic.tiff
+                                  format-indent-less-symbolic
   GSFrameResizeNWSECursor.tiff    cursors/nwse-resize
   GSFrameResizeNESWCursor.tiff    cursors/nesw-resize
 
