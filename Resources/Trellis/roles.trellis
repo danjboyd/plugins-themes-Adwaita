@@ -13,7 +13,12 @@
             header-order="close, secondary, flat, flexible-space, search, end, undo, destructive, primary"
             dialog-order="close, secondary, flat, undo, destructive, primary"
             toast-placement="bottom"
-            form-actions-placement="header">
+            form-actions-placement="header"
+            entry-row-meta="auto">
+<!-- entry-row-meta="auto" (Trellis ad86fed): one help line in a group
+     goes under the boxed list, as libadwaita's group description; with
+     several, each stays under its own row so it's clear which field it
+     belongs to (an invalid message stays by its field). -->
 
 <!-- libadwaita's button styles: .suggested-action, .destructive-action,
      .flat and .pill. Secondary and close buttons are the theme's plain
