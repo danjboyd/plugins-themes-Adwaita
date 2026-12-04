@@ -927,6 +927,20 @@ if [ -n "$ALERT" ]; then
   # (In a subshell: --shell output sets WINDOW too.)
   read -r AX AW <<<"$(eval "$(xdotool getwindowgeometry --shell "$ALERT")"; echo "$X $WIDTH")"
   OFF_CENTRE=$(( (AX + AL + (AW - AL - AR) / 2) - (VX + VW / 2) ))
+  if [ "$MARGIN" = YES ]; then
+    # Behind the alert the window is in the backdrop state: GTK keeps its
+    # rounded corners and a (lighter) shadow.
+    BNEAR="$(pixel $((VX + VW + 3)) $((VY + VH - 40)))"
+    BFAR="$(pixel $((VX + VW + 40)) $((VY + VH - 40)))"
+    BCORNER="$(pixel "$VX" "$VY")"
+    BEXT="$(extents)"
+    BDETAIL="frame extents $BEXT; r+g+b 3px out $BNEAR, 40px out $BFAR; top left corner $BCORNER"
+    if [ "$BEXT" = "30 30 24 36" ] && [ "$BNEAR" -lt "$BFAR" ] && [ "$BCORNER" -le 600 ]; then
+      report PASS "$NAME-backdrop-shadow" "$BDETAIL"
+    else
+      report FAIL "$NAME-backdrop-shadow" "$BDETAIL"
+    fi
+  fi
 fi
 xdotool key Escape
 sleep 1
