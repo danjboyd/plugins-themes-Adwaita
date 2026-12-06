@@ -59,6 +59,9 @@
      nav-sidebar in it is the same colour. -->
 <kind element="split-pane" name="sidebar">background-color: -tr-system(sidebarBackgroundColor, -tr-window-background)</kind>
 <kind element="entry-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
+<!-- An action row's keyboard focus (Trellis bd0a6da): the same ring as
+     an entry row's, following the list's outer corners. -->
+<kind element="list-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
 <!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
      title is .title-1 (181%, heavy), subtitle .title-2 (136%),
      body-strong .heading (bold, body size) and caption .caption (82%). -->
@@ -124,6 +127,8 @@
   .adw-row-list-head-space { flex-grow: 1; }
   .adw-row-list-head-end { align-items: center; gap: 6px; }
   .adw-list-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
+  .adw-list-row:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+  .adw-list-row:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
   .adw-list-row-start { align-items: center; gap: 6px; }
   .adw-list-row-end { align-items: center; gap: 6px; }
   /* AdwActionRow's prefix icon: 16px, the text's colour. action= makes
