@@ -480,6 +480,20 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   /* AdwBanner: the accent at 30% over the window, the window's text. */
   [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: accent] forKey: @"bannerBackgroundColor"];
   [colors setColor: text forKey: @"bannerTextColor"];
+  /* A warning banner or tag (Trellis's kind="warning"): Trellis's own
+     tint is a fixed light pair, a cream strip in the dark style. Here it
+     is libadwaita's warning_bg_color at 30% over the window, as the
+     banner takes the accent, and the text libadwaita's warning_color
+     (warning_bg_color in Oklab, lightness at most 0.5, at least 0.85 in
+     dark). */
+  {
+    NSColor *warning = GnomeThemeColorFromHex (dark ? @"#cd9309" : @"#e5a50a");
+
+    [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: warning]
+              forKey: @"warningBackgroundColor"];
+    [colors setColor: GnomeThemeStandaloneAccent (warning, dark)
+              forKey: @"warningTextColor"];
+  }
   /* A marked range in a Trellis text area (--tr-mark: an agent's edit, a
      search match): the accent over the view, lighter than a selection
      (50% in the light style) so the two stay apart; the text keeps its

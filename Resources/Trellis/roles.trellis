@@ -196,11 +196,11 @@
   .adw-banner-title { font-weight: bold; flex-shrink: 0; color: -tr-system(bannerTextColor, CanvasText); }
   .adw-banner-text { flex-shrink: 1; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
   .adw-banner-actions { gap: 6px; }
-  .adw-banner-warning { background-color: var(--tr-warning); }
-  .adw-banner-warning .adw-banner-text { color: var(--tr-warning-text); }
+  .adw-banner-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
+  .adw-banner-warning .adw-banner-text { color: -tr-system(warningTextColor, -tr-warning-text); }
   .adw-banner-error .adw-banner-text { color: var(--tr-danger); }
   .adw-banner-error .adw-banner-title { color: var(--tr-danger); }
-  .adw-banner-warning .adw-banner-title { color: var(--tr-warning-text); }
+  .adw-banner-warning .adw-banner-title { color: -tr-system(warningTextColor, -tr-warning-text); }
 
   /* AdwToast: a dark pill at the bottom centre, 12px from the edge; the
      text 12px in, an Undo button at its end. */
@@ -217,8 +217,8 @@
   .adw-tag-label { font-size: var(--tr-small-font-size); }
   .adw-tag-accent { background-color: AccentColor; }
   .adw-tag-accent .adw-tag-label { color: AccentColorText; }
-  .adw-tag-warning { background-color: var(--tr-warning); }
-  .adw-tag-warning .adw-tag-label { color: var(--tr-warning-text); }
+  .adw-tag-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
+  .adw-tag-warning .adw-tag-label { color: -tr-system(warningTextColor, -tr-warning-text); }
   .adw-tag-success .adw-tag-label { color: var(--tr-success); }
   .adw-tag-error .adw-tag-label { color: var(--tr-danger); }
   .adw-badge { align-self: center; align-items: center; min-width: 20px; padding: 0 6px; border-radius: 999px;
