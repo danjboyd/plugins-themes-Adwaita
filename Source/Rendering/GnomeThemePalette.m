@@ -458,10 +458,16 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   [colors setColor: (highContrast ? [card blendedColorWithFraction: 0.5 ofColor: text]
                      : [card blendedColorWithFraction: (dark ? 0.36 : 0.07) ofColor: GnomeThemeColorFromHex (@"#000006")])
             forKey: @"cardSeparatorColor"];
-  /* libadwaita's success_color, for Trellis's -tr-success (a status such
-     as "Name available"); systemGreenColor is what Trellis looks up. */
-  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#78e9ab") : GnomeThemeColorFromHex (@"#1b8553"))
-            forKey: @"systemGreenColor"];
+  /* libadwaita 1.7's success_color: success_bg_color (green_4 light,
+     green_5 dark) at Oklab L <= 0.5 light, >= 0.85 dark, i.e. #007c3d and
+     #78e9ab. Trellis reads systemGreenColor for -tr-success and
+     successTextColor for -tr-success-text (small status text). */
+  {
+    NSColor *success = GnomeThemeStandaloneAccent (GnomeThemeColorFromHex (dark ? @"#26a269" : @"#2ec27e"), dark);
+
+    [colors setColor: success forKey: @"systemGreenColor"];
+    [colors setColor: success forKey: @"successTextColor"];
+  }
   /* The destructive colour by a plain name, for a pack's invalid states. */
   if ([colors colorWithKey: @"GnomeThemeDestructiveTextColor"] != nil)
     {
