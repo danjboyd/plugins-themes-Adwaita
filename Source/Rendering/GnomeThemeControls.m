@@ -3244,7 +3244,10 @@ GnomeThemeDrawScrollViewFrame(GnomeTheme *theme, NSScrollView *scrollView)
    between the content and the scrollers (see -drawBorderType:frame:view:):
    the space GNUstep leaves for them is filled with the table's background,
    so the list reads as one plain area. Other scroll views with a border
-   get libadwaita's frame; without one, GNUstep's drawing (none). */
+   get libadwaita's frame. Without one, nothing: GNUstep's drawing would
+   add its inner border, a 1px controlDarkShadowColor line beside the
+   vertical scroller (and above the horizontal one), which libadwaita's
+   scrolled windows don't have. */
 - (void) drawScrollViewRect: (NSRect)rect
                      inView: (NSView *)view
 {
@@ -3262,6 +3265,10 @@ GnomeThemeDrawScrollViewFrame(GnomeTheme *theme, NSScrollView *scrollView)
       else if (GnomeThemeScrollViewHasFrame ((NSScrollView *)view))
         {
           GnomeThemeDrawScrollViewFrame (self, (NSScrollView *)view);
+          return;
+        }
+      else if ([(NSScrollView *)view borderType] == NSNoBorder)
+        {
           return;
         }
     }
