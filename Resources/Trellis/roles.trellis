@@ -110,6 +110,10 @@
   .adw-card-success { background-color: -tr-system(calloutSuccessColor, Canvas); }
   .adw-card-warning { background-color: -tr-system(calloutWarningColor, -tr-warning-background); }
   .adw-card-error { background-color: -tr-system(calloutErrorColor, Canvas); }
+  /* A foldable row-list (Trellis 0.13.1 folded=, foldable=): a flat
+     chevron after the count, as the fallback's; the whole head toggles. */
+  .adw-row-list-toggle { align-self: center; width: 24px; height: 24px; margin-inline-start: -4px; }
+  .adw-row-list-foldable-no { display: none; }
   .adw-boxed { border-radius: 12px; background-color: -tr-system(cardBackgroundColor, Canvas);
                border: 1px solid -tr-system(cardShadeColor, -tr-separator);
                -tr-separators: 1px solid -tr-system(cardSeparatorColor, -tr-separator);
@@ -371,8 +375,12 @@
 <component name="row-list" description="A list of things to act on">
   <prop name="heading" type="string" default=""/>
   <prop name="count" type="string" default=""/>
+  <prop name="foldable" type="boolean" default="no"/>
+  <prop name="folded" type="boolean" default="no"/>
+  <prop name="action" type="string" default=""/>
+  <prop name="autosave" type="string" default=""/>
   <column class="adw-row-list">
-    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label><box class="adw-row-list-head-space"/><row class="adw-row-list-head-end"><slot name="heading-end"/></row></row>
+    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label><button id="tr-fold-toggle" class="adw-row-list-toggle adw-row-list-foldable-{foldable}" bordered="no" icon="chevron-down"/><box class="adw-row-list-head-space"/><row class="adw-row-list-head-end"><slot name="heading-end"/></row></row>
     <column class="adw-row-list-rows adw-boxed"><slot/></column>
   </column>
 </component>
