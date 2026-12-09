@@ -517,6 +517,29 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
     [colors setColor: GnomeThemeStandaloneAccent (error, dark) forKey: @"errorTextColor"];
     [colors setColor: error forKey: @"errorFillColor"];
   }
+  /* card kind= (Trellis 856b189), an in-content callout. libadwaita has
+     no tinted card; each kind takes its colour (accent_bg, success_bg,
+     warning_bg, error_bg): at 30% over the window in dark, as a banner,
+     but only 12% over the card in light, where dim text (a flat colour,
+     dimTextColor) needs the lighter fill to keep 3:1. */
+  {
+    NSString *kinds[4][3] = {
+      { @"calloutInfoColor", nil, nil },
+      { @"calloutSuccessColor", @"#2ec27e", @"#26a269" },
+      { @"calloutWarningColor", @"#e5a50a", @"#cd9309" },
+      { @"calloutErrorColor", @"#e01b24", @"#c01c28" } };
+    int i;
+
+    for (i = 0; i < 4; i++)
+      {
+        NSColor *tint = (kinds[i][1] == nil) ? accent
+          : GnomeThemeColorFromHex (dark ? kinds[i][2] : kinds[i][1]);
+
+        [colors setColor: (dark ? [window blendedColorWithFraction: 0.3 ofColor: tint]
+                           : [card blendedColorWithFraction: 0.12 ofColor: tint])
+                  forKey: kinds[i][0]];
+      }
+  }
   /* libadwaita's selected list row (row:selected): accent_bg_color at 25%
      over the card; the title and subtitle keep their colours. */
   {
