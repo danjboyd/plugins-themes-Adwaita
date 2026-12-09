@@ -499,6 +499,34 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
               forKey: @"warningBackgroundColor"];
     [colors setColor: GnomeThemeStandaloneAccent (warning, dark)
               forKey: @"warningTextColor"];
+    /* A warning pill (a nav-item's badge-kind="warning"): the fill
+       itself, and libadwaita's warning_fg_color, black at 80% over it. */
+    [colors setColor: warning forKey: @"warningFillColor"];
+    [colors setColor: [warning blendedColorWithFraction: 0.8 ofColor: black]
+              forKey: @"warningFillTextColor"];
+  }
+  /* An error banner (Trellis's kind="error"), as the warning one: the
+     error_bg_color (red_3, red_4 dark) at 30% over the window, the text
+     error_color. An error pill (badge-kind="error") is the fill with
+     error_fg_color, white. */
+  {
+    NSColor *error = GnomeThemeColorFromHex (dark ? @"#c01c28" : @"#e01b24");
+
+    [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: error]
+              forKey: @"errorBackgroundColor"];
+    [colors setColor: GnomeThemeStandaloneAccent (error, dark) forKey: @"errorTextColor"];
+    [colors setColor: error forKey: @"errorFillColor"];
+  }
+  /* libadwaita's selected list row (row:selected): accent_bg_color at 25%
+     over the card; the title and subtitle keep their colours. */
+  {
+    NSColor *selected = [card blendedColorWithFraction: 0.25 ofColor: accent];
+
+    [colors setColor: selected forKey: @"listRowSelectedColor"];
+    /* Its dim text (the subtitle): libadwaita's dim opacity over the
+       selected fill, not over the window as dimTextColor. */
+    [colors setColor: [selected blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
+              forKey: @"listRowSelectedDimTextColor"];
   }
   /* A marked range in a Trellis text area (--tr-mark: an agent's edit, a
      search match): the accent over the view, lighter than a selection

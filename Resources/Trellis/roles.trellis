@@ -143,7 +143,11 @@
      libadwaita's rows have no such part. */
   .adw-list-row-detail { gap: 6px; flex-wrap: wrap; padding-top: 4px; align-items: center; }
   .adw-list-row-unread-yes .adw-list-row-title { font-weight: bold; }
-  .adw-list-row-selected-yes { background-color: Highlight; }
+  /* libadwaita's row:selected: the accent at 25% over the card, the
+     text unchanged (Highlight's text colours failed lint on it). */
+  .adw-list-row-selected-yes { background-color: -tr-system(listRowSelectedColor, Highlight); }
+  .adw-list-row-selected-yes .adw-list-row-subtitle { color: -tr-system(listRowSelectedDimTextColor, GrayText); }
+  .adw-list-row-selected-yes .adw-list-row-meta { color: -tr-system(listRowSelectedDimTextColor, GrayText); }
 
   /* An entry row: a flat row. Inside a group or row-list the boxed list
      draws round it and between rows; a run of bare entry rows (Mail's
@@ -198,8 +202,11 @@
   .adw-banner-actions { gap: 6px; }
   .adw-banner-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
   .adw-banner-warning .adw-banner-text { color: -tr-system(warningTextColor, -tr-warning-text); }
-  .adw-banner-error .adw-banner-text { color: var(--tr-danger); }
-  .adw-banner-error .adw-banner-title { color: var(--tr-danger); }
+  /* kind="error", as kind="warning": libadwaita's error colours (it has
+     no error banner; AdwBanner is a full-width strip). */
+  .adw-banner-error { background-color: -tr-system(errorBackgroundColor, Canvas); }
+  .adw-banner-error .adw-banner-text { color: -tr-system(errorTextColor, var(--tr-danger)); }
+  .adw-banner-error .adw-banner-title { color: -tr-system(errorTextColor, var(--tr-danger)); }
   .adw-banner-warning .adw-banner-title { color: -tr-system(warningTextColor, -tr-warning-text); }
 
   /* AdwToast: a dark pill at the bottom centre, 12px from the edge; the
@@ -289,6 +296,12 @@
   .adw-nav-item-badge-box { align-items: center; }
   .adw-nav-item-badge-kind-accent { background-color: AccentColor; border-radius: 999px; padding: 1px 6px; }
   .adw-nav-item-badge-kind-accent .adw-nav-item-badge { color: -tr-system(accentTextColor, AccentColorText); font-weight: bold; }
+  /* warning and error (Trellis 5c31e59): the same pill in libadwaita's
+     warning and error fills, with their foregrounds. */
+  .adw-nav-item-badge-kind-warning { background-color: -tr-system(warningFillColor, -tr-warning-background); border-radius: 999px; padding: 1px 6px; }
+  .adw-nav-item-badge-kind-warning .adw-nav-item-badge { color: -tr-system(warningFillTextColor, -tr-warning-text); font-weight: bold; }
+  .adw-nav-item-badge-kind-error { background-color: -tr-system(errorFillColor, -tr-error); border-radius: 999px; padding: 1px 6px; }
+  .adw-nav-item-badge-kind-error .adw-nav-item-badge { color: white; font-weight: bold; }
   .adw-nav-item-key { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); opacity: 0.7; }
 </style>
 
@@ -458,7 +471,7 @@
   <prop name="badge" type="string" default=""/>
   <prop name="key" type="string" default=""/>
   <prop name="selected" type="boolean" default="no"/>
-  <prop name="badge-kind" type="enum" values="neutral, accent" default="neutral"/>
+  <prop name="badge-kind" type="enum" values="neutral, accent, warning, error" default="neutral"/>
   <row class="adw-nav-item adw-nav-item-selected-{selected}">
     <label class="adw-nav-item-icon adw-nav-item-icon-{icon}" icon="{icon}"/>
     <button class="adw-nav-item-title" bordered="no" action="{action}" arg="{arg}">{title}</button>
