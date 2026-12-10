@@ -209,13 +209,17 @@
   .adw-switch-row-end { align-items: center; flex-shrink: 0; }
 
   /* AdwBanner: the accent's tint across the window, the text centred,
-     its button at the end. */
-  .adw-banner { align-items: center; gap: 12px; min-height: 46px; padding: 6px 12px;
+     its button at the end. Narrow, as AdwBanner does, the button goes
+     under the text (at the end) and the title over it, so the text keeps
+     a readable measure (the pack gallery's stress view at 480 squeezed
+     it to one letter a line). */
+  .adw-banner { align-items: center; gap: 6px 12px; min-height: 46px; padding: 6px 12px; flex-wrap: wrap;
                 background-color: -tr-system(bannerBackgroundColor, Highlight); }
-  .adw-banner-body { flex-grow: 1; flex-shrink: 1; gap: 6px; justify-content: center; align-items: baseline; }
+  .adw-banner-body { flex-grow: 1; flex-shrink: 1; flex-basis: 240px; min-width: 160px; flex-wrap: wrap;
+                     gap: 0 6px; justify-content: center; align-items: baseline; }
   .adw-banner-title { font-weight: bold; flex-shrink: 0; color: -tr-system(bannerTextColor, CanvasText); }
-  .adw-banner-text { flex-shrink: 1; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
-  .adw-banner-actions { gap: 6px; }
+  .adw-banner-text { flex-shrink: 1; min-width: 120px; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
+  .adw-banner-actions { gap: 6px; margin-left: auto; }
   .adw-banner-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
   .adw-banner-warning .adw-banner-text { color: -tr-system(warningTextColor, -tr-warning-text); }
   /* kind="error", as kind="warning": libadwaita's error colours (it has
