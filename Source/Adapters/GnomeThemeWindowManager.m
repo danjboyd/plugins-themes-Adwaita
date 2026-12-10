@@ -29,6 +29,8 @@
 #import <GNUstepGUI/GSDisplayServer.h>
 #import <objc/runtime.h>
 
+#include <stdlib.h>
+#include <string.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -68,33 +70,56 @@ GnomeThemeX11Window(NSWindow *window)
   return (Window)[GSCurrentServer () windowDevice: [window windowNumber]];
 }
 
-/* Whether the window manager lists `name` in _NET_SUPPORTED. Read each
-   time: the window manager can be replaced while the app runs, and this
-   is asked once per press. */
+/* Whether the window manager lists `name` in _NET_SUPPORTED. The list is
+   kept for a few seconds: the window manager can be replaced while the app
+   runs, but -resetCursorRects asks on every layout (via -isMaximized), and
+   each read was an X round trip (Mail: 193 in a short run). */
+static const NSTimeInterval GnomeThemeX11SupportedLifetime = 5.0;
+
 static BOOL
 GnomeThemeX11Supports(Display *display, const char *name)
 {
-  Atom supported = XInternAtom (display, "_NET_SUPPORTED", False);
+  static Display *cachedDisplay = NULL;
+  static Atom *cached = NULL;
+  static unsigned long cachedCount = 0;
+  static NSTimeInterval cachedAt = 0.0;
+  NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
   Atom wanted = XInternAtom (display, name, False);
-  Atom type;
-  int format;
-  unsigned long count, remaining;
-  unsigned char *data = NULL;
-  BOOL found = NO;
+  unsigned long i;
 
-  if (XGetWindowProperty (display, DefaultRootWindow (display), supported, 0, 4096, False, XA_ATOM,
-                          &type, &format, &count, &remaining, &data) == Success && data != NULL)
+  if (display != cachedDisplay || now - cachedAt > GnomeThemeX11SupportedLifetime || now < cachedAt)
     {
-      Atom *atoms = (Atom *)data;
-      unsigned long i;
+      Atom supported = XInternAtom (display, "_NET_SUPPORTED", False);
+      Atom type;
+      int format;
+      unsigned long count = 0, remaining;
+      unsigned char *data = NULL;
 
-      for (i = 0; i < count && found == NO; i++)
+      free (cached);
+      cached = NULL;
+      cachedCount = 0;
+      if (XGetWindowProperty (display, DefaultRootWindow (display), supported, 0, 4096, False, XA_ATOM,
+                              &type, &format, &count, &remaining, &data) == Success && data != NULL)
         {
-          found = (atoms[i] == wanted);
+          cached = malloc (count * sizeof (Atom));
+          if (cached != NULL)
+            {
+              memcpy (cached, data, count * sizeof (Atom));
+              cachedCount = count;
+            }
+          XFree (data);
         }
-      XFree (data);
+      cachedDisplay = display;
+      cachedAt = now;
     }
-  return found;
+  for (i = 0; i < cachedCount; i++)
+    {
+      if (cached[i] == wanted)
+        {
+          return YES;
+        }
+    }
+  return NO;
 }
 
 static void
@@ -433,9 +458,33 @@ GnomeThemeWindowManagerHasShadow(NSWindow *window)
   return GnomeThemeWindowManagerShadowExtents (window, extents);
 }
 
+/* The last answer for a window, while its frame hasn't changed and for
+   half a second at most: the header bar asks on every -resetCursorRects
+   and draw, and the state changes only with the frame (maximising and
+   tiling move the window) but can follow it slightly. */
+static char GnomeThemeMaximizedCacheKey;
+static const NSTimeInterval GnomeThemeMaximizedLifetime = 0.5;
+
+@interface GnomeThemeMaximizedCache : NSObject
+{
+@public
+  NSRect frame;
+  NSTimeInterval at;
+  BOOL maximized;
+}
+@end
+
+@implementation GnomeThemeMaximizedCache
+@end
+
 BOOL
 GnomeThemeWindowManagerIsMaximized(NSWindow *window, BOOL *known)
 {
+  GnomeThemeMaximizedCache *cache = objc_getAssociatedObject (window, &GnomeThemeMaximizedCacheKey);
+  NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+  NSRect frame = [window frame];
+  BOOL result;
+
   Display *display = GnomeThemeX11Display ();
   Window xwindow = display != NULL ? GnomeThemeX11Window (window) : None;
   Atom vertical, horizontal, type;
@@ -444,6 +493,12 @@ GnomeThemeWindowManagerIsMaximized(NSWindow *window, BOOL *known)
   unsigned char *data = NULL;
   BOOL hasVertical = NO, hasHorizontal = NO;
 
+  if (cache != nil && NSEqualRects (cache->frame, frame)
+      && now >= cache->at && now - cache->at <= GnomeThemeMaximizedLifetime)
+    {
+      *known = YES;
+      return cache->maximized;
+    }
   *known = NO;
   if (xwindow == None || GnomeThemeX11Supports (display, "_NET_WM_STATE_MAXIMIZED_VERT") == NO)
     {
@@ -468,7 +523,20 @@ GnomeThemeWindowManagerIsMaximized(NSWindow *window, BOOL *known)
           XFree (data);
         }
     }
-  return hasVertical && hasHorizontal;
+  result = hasVertical && hasHorizontal;
+  if (*known)
+    {
+      if (cache == nil)
+        {
+          cache = AUTORELEASE ([GnomeThemeMaximizedCache new]);
+          objc_setAssociatedObject (window, &GnomeThemeMaximizedCacheKey, cache,
+                                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+      cache->frame = frame;
+      cache->at = now;
+      cache->maximized = result;
+    }
+  return result;
 }
 
 BOOL
