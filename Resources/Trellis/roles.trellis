@@ -9,7 +9,12 @@
   Buttons and fields are drawn by the theme itself: the kinds below only say
   which of its styles to use (-setGSThemeStyle:).
 -->
+<!-- inherit-roles= (Trellis dd4633b; older Trellis ignores it): these
+     roles use the fallback pack's templates by choice. They already follow
+     libadwaita (AdwAvatar's colours are the avatar tokens below), and a
+     copy here would miss later fallback fixes. -->
 <components roles-version="1"
+            inherit-roles="avatar, avatar-group, disclosure, person"
             header-order="close, secondary, flat, flexible-space, search, end, undo, destructive, primary"
             dialog-order="close, secondary, flat, undo, destructive, primary"
             toast-placement="bottom"

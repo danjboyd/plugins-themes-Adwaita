@@ -33,16 +33,20 @@ that doesn't load, or a crash. Run it under an isolated GNUstep home
 
 ## Approved baseline
 
-- Pack: efb2060 (PR #158). Trellis: draft/0.13-agent-screens 1777b36
-  (includes v0.13.3).
-- Result: 154 renders, 0 lint errors, 0 load errors, 0 crashes.
-- Contact sheets: `~/handoff/adwaita-audit/pack-baseline-efb2060/*/index.html`
+- Pack: PR #158 with `inherit-roles=`. Trellis: draft/0.13-agent-screens
+  dd4633b (includes v0.13.3).
+- Result: 154 renders, 0 lint errors, 0 load errors, 0 crashes; no role
+  falls through by accident (four inherited, below).
+- Contact sheets: `~/handoff/adwaita-audit/pack-baseline-inherit/*/index.html`
   on the maintainer's machine (not in git: about 150 PNGs).
 
 ## Roles left to the fallback pack, by choice
 
 `avatar`, `avatar-group`, `disclosure` and `person` use Trellis's
-fallback templates. The fallback is modelled on libadwaita already, and
+fallback templates, declared with `inherit-roles=` on `<components>` so
+pack-check lists them as inherited, not as gaps (Trellis dd4633b; older
+Trellis ignores the attribute, so the pack still loads on 0.13.x; don't
+use the `<inherit>` element, which 0.13.x rejects with the whole pack). The fallback is modelled on libadwaita already, and
 the pack sets AdwAvatar's 14 colours as tokens (Trellis has no gradients,
 so each colour is the darker end of AdwAvatar's gradient, with its text
 colour). Copying a template into the pack would freeze it: a copied
