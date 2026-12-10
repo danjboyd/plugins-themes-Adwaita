@@ -2628,6 +2628,50 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* -[NSWindow subtitle] (AppKit's, which the theme adds where libs-gui
+   hasn't it): a dimmer, smaller line under the title, the two centred
+   together, as AdwWindowTitle's subtitle; none when it's empty again. */
+- (void) checkHeaderBarSubtitle
+{
+  NSWindow *window;
+  QuirkProbeInk plain, both, cleared;
+  NSString *subtitle = nil;
+  NSString *detail;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-subtitle" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (60, 300, 500, 150) title: @"Probe Subtitle"];
+  if ([window respondsToSelector: @selector(setSubtitle:)] == NO)
+    {
+      [self fail: @"header-bar-subtitle" detail: @"NSWindow has no -setSubtitle:"];
+      return;
+    }
+  [window makeKeyAndOrderFront: nil];
+  plain = QuirkProbeHeaderTitleInk (window);
+  [window performSelector: @selector(setSubtitle:) withObject: @"Saved to Drafts"];
+  subtitle = AUTORELEASE ([[window performSelector: @selector(subtitle)] copy]);
+  both = QuirkProbeHeaderTitleInk (window);
+  [window performSelector: @selector(setSubtitle:) withObject: @""];
+  cleared = QuirkProbeHeaderTitleInk (window);
+  [window orderOut: nil];
+  detail = [NSString stringWithFormat: @"title alone %ldx%ldpx at y %ld; with subtitle \"%@\" %ldx%ldpx at y %ld; "
+    @"cleared %ldx%ldpx at y %ld", (long)plain.width, (long)plain.height, (long)plain.minY, subtitle ?: @"(nil)",
+    (long)both.width, (long)both.height, (long)both.minY, (long)cleared.width, (long)cleared.height, (long)cleared.minY];
+  if (plain.count > 0 && [subtitle isEqualToString: @"Saved to Drafts"]
+    && both.height >= plain.height + 8 && both.minY < plain.minY
+    && labs ((long)cleared.height - (long)plain.height) <= 1 && labs ((long)cleared.minY - (long)plain.minY) <= 1)
+    {
+      [self pass: @"header-bar-subtitle" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-subtitle" detail: detail];
+    }
+}
+
 /* With the toolbar in the header bar, a press on an item's empty part (a
    container) or a label drags the window, as a GTK header bar's does: only
    controls keep their presses (plugins-themes-Adwaita#36). */
@@ -3658,7 +3702,8 @@ QuirkProbeShownRed (NSColor *color)
 {
   NSArray *names = [NSArray arrayWithObjects: @"common_Home", @"common_Mount", @"common_Unmount",
     @"GnomeThemeStarred-symbolic", @"GnomeThemeNonStarred-symbolic", @"NSAscendingSortIndicator",
-    @"NSDescendingSortIndicator", @"GnomeThemeBranch-symbolic", nil];
+    @"NSDescendingSortIndicator", @"GnomeThemeBranch-symbolic", @"mail-attachment-symbolic",
+    @"sidebar-show-symbolic", nil];
   NSMutableArray *missing = [NSMutableArray array];
   NSEnumerator *enumerator = [names objectEnumerator];
   NSString *name;
@@ -8712,6 +8757,73 @@ QuirkProbeStripedBitmap (NSInteger pixels, BOOL striped)
     }
 }
 
+/* Trellis's icon="attach" and icon="sidebar-show" find GNOME's
+   mail-attachment-symbolic and sidebar-show-symbolic in the theme, and
+   copy the named image's representations into a new image at the
+   button's size. That unnamed copy is still a template, so it's tinted
+   (light on the dark style); before, it drew in the icon's own grey. */
+- (void) checkTrellisIconTemplates
+{
+  typedef BOOL (*TemplateFunction)(NSImage *);
+  TemplateFunction isTemplate = (TemplateFunction)dlsym (RTLD_DEFAULT, "GnomeThemeImageIsTemplate");
+  NSArray *names = [NSArray arrayWithObjects: @"mail-attachment-symbolic", @"sidebar-show-symbolic", nil];
+  NSEnumerator *enumerator = [names objectEnumerator];
+  NSMutableString *detail = [NSMutableString string];
+  NSString *name;
+  BOOL ok = (isTemplate != NULL);
+
+  while ((name = [enumerator nextObject]) != nil)
+    {
+      NSImage *image = [NSImage imageNamed: name];
+      NSImage *copy = [[NSImage alloc] initWithSize: NSMakeSize (14, 14)];
+      BOOL named, unnamed;
+
+      [copy addRepresentations: [image representations]];
+      named = (image != nil && isTemplate != NULL && isTemplate (image));
+      unnamed = (image != nil && isTemplate != NULL && isTemplate (copy));
+      [detail appendFormat: @"%@%@%@; ", name, named ? @" template" : @" not a template",
+        unnamed ? @", copy template" : @", copy not a template"];
+      ok = ok && named && unnamed;
+      RELEASE (copy);
+    }
+  if (ok)
+    {
+      [self pass: @"trellis-icon-templates" detail: detail];
+    }
+  else
+    {
+      [self fail: @"trellis-icon-templates" detail: detail];
+    }
+}
+
+/* An icon-only button is libadwaita's .image-button: a 16pt symbolic
+   icon in a 34pt square, bordered or flat (a format bar's toggles). */
+- (void) checkImageButtonSize
+{
+  NSImage *image = [NSImage imageNamed: @"format-text-bold-symbolic"];
+  NSButton *bordered = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (0, 0, 10, 10)]);
+  NSButton *flat = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (0, 0, 10, 10)]);
+  NSSize a, b;
+
+  [bordered setBezelStyle: NSRoundedBezelStyle];
+  [bordered setImage: image];
+  [bordered setImagePosition: NSImageOnly];
+  [flat setBordered: NO];
+  [flat setImage: image];
+  [flat setImagePosition: NSImageOnly];
+  a = [[bordered cell] cellSize];
+  b = [[flat cell] cellSize];
+  if (image != nil && a.width == 34 && a.height == 34 && b.width == 34 && b.height == 34)
+    {
+      [self pass: @"image-button-size" detail: @"bordered and flat 34x34"];
+    }
+  else
+    {
+      [self fail: @"image-button-size" detail: [NSString stringWithFormat: @"image %@; bordered %gx%g, flat %gx%g",
+        image != nil ? @"found" : @"missing", a.width, a.height, b.width, b.height]];
+    }
+}
+
 /* The About panel's icon, drawn, measured with `test`: the panel shown
    with `options`, then closed. */
 static QuirkProbeInk
@@ -10633,6 +10745,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarDocumentTitle];
+  [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
       [self checkSegmentedSelection];
@@ -10685,6 +10798,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
+  [self checkTrellisIconTemplates];
+  [self checkImageButtonSize];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];
@@ -10758,6 +10873,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarDocumentTitle];
+  [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
   [self checkFonts];
@@ -10810,6 +10926,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
   [self checkPanelIcons];
+  [self checkTrellisIconTemplates];
+  [self checkImageButtonSize];
   [self checkAboutPanel];
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];

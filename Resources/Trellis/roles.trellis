@@ -1,0 +1,514 @@
+<!--
+  The Adwaita theme's role pack for Trellis (roles version 1): what Trellis's
+  roles (docs/design-roles.md in gnustep-trellis) look like under this
+  theme, measured against libadwaita 1.7 and the GNOME HIG. Every role keeps
+  the props of Trellis's fallback pack (kTRFallbackRoles in TRRoles.m), so a
+  document stays portable; only the look changes. A role left out here falls
+  through to the fallback.
+
+  Buttons and fields are drawn by the theme itself: the kinds below only say
+  which of its styles to use (-setGSThemeStyle:).
+-->
+<!-- inherit-roles= (Trellis dd4633b; older Trellis ignores it): these
+     roles use the fallback pack's templates by choice. They already follow
+     libadwaita (AdwAvatar's colours are the avatar tokens below), and a
+     copy here would miss later fallback fixes. -->
+<components roles-version="1"
+            inherit-roles="avatar, avatar-group, disclosure, person"
+            header-order="close, secondary, flat, flexible-space, search, end, undo, destructive, primary"
+            dialog-order="close, secondary, flat, undo, destructive, primary"
+            toast-placement="bottom"
+            form-actions-placement="header"
+            entry-row-meta="auto">
+<!-- entry-row-meta="auto" (Trellis ad86fed): one help line in a group
+     goes under the boxed list, as libadwaita's group description; with
+     several, each stays under its own row so it's clear which field it
+     belongs to (an invalid message stays by its field). -->
+
+<!-- libadwaita's button styles: .suggested-action, .destructive-action,
+     .flat and .pill. Secondary and close buttons are the theme's plain
+     button; a toast's Undo is flat, as AdwToast's button. -->
+<kind element="button" name="primary">-tr-theme-style: accent</kind>
+<kind element="button" name="destructive">-tr-theme-style: destructive</kind>
+<kind element="button" name="flat">-tr-theme-style: flat</kind>
+<kind element="button" name="pill">-tr-theme-style: pill</kind>
+<!-- A filter chip (a pill with checked=) that is on: accent-filled, as
+     libadwaita's .pill.suggested-action. Trellis b67ffc0 or later. -->
+<kind element="button" name="pill-checked">-tr-theme-style: accent-pill</kind>
+<kind element="button" name="undo">-tr-theme-style: flat</kind>
+<kind element="button" name="secondary"/>
+<kind element="button" name="close"/>
+<!-- In the header bar a secondary or close button with an icon shows the
+     icon alone, as GNOME's header bar buttons do (the theme draws them
+     flat, as libadwaita does unless a button is raised, and keeps them
+     bordered so they show the pressed state); the label becomes the
+     tooltip and stays the accessible name. -->
+<kind element="header-button" name="secondary">-tr-image-position: only</kind>
+<kind element="header-button" name="close">-tr-image-position: only</kind>
+<kind element="header-button" name="flat">-tr-image-position: only</kind>
+<!-- A toast's button (Undo): flat, in the toast's own text colour, as
+     AdwToast's button is. -->
+<kind element="toast-button" name="undo">-tr-bordered: no; color: -tr-system(toastTextColor, #ffffff)</kind>
+<!-- A search entry in the header bar: libadwaita sizes one to its content,
+     about 200px, never down to its placeholder. -->
+<kind element="field" name="search">width: 200px</kind>
+<!-- A title field (a message's subject): bare title text on the row's
+     hairline, no fill and no ring; only the placeholder is dim. -->
+<kind element="field" name="title">border-style: none; background-color: transparent; font-size: 17px; font-weight: bold</kind>
+<!-- AdwEntryRow: the slotted field draws bare, as the row is the entry;
+     the row draws libadwaita's focus ring (the accent at half) while its
+     field is being edited. -->
+<kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
+<!-- <split kind="sidebar">: the whole side pane carries libadwaita's
+     sidebar colour, as AdwNavigationSplitView's sidebar does; a
+     nav-sidebar in it is the same colour. A kind here replaces the
+     fallback pack's, so it restates the pane's sizing: without a width,
+     collapse-below="auto" measured the pane at its current size and
+     folded it at any window width. AdwNavigationSplitView's sidebar is
+     a quarter of the window, clamped to 180-280px; 220px is that at a
+     900px window, and 180px its minimum. -->
+<kind element="split-pane" name="sidebar">background-color: -tr-system(sidebarBackgroundColor, -tr-window-background); width: 220px; min-width: 180px</kind>
+<kind element="entry-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
+<!-- An action row's keyboard focus (Trellis bd0a6da): the same ring as
+     an entry row's, following the list's outer corners. -->
+<kind element="list-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
+<!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
+     title is .title-1 (181%, heavy), subtitle .title-2 (136%),
+     body-strong .heading (bold, body size) and caption .caption (82%). -->
+<kind element="label" name="title">font-size: 26px; font-weight: bold</kind>
+<kind element="label" name="subtitle">font-size: 20px; font-weight: bold</kind>
+<kind element="label" name="body-strong">font-weight: bold</kind>
+<kind element="label" name="caption">font-size: var(--tr-small-font-size)</kind>
+<!-- .caption-heading (small, bold) and .dim-label (the secondary text
+     colour; libadwaita's 55% foreground is the palette's dimTextColor). -->
+<kind element="label" name="caption-heading">font-size: var(--tr-small-font-size); font-weight: bold</kind>
+<kind element="label" name="dim">color: -tr-system(dimTextColor, GrayText)</kind>
+
+<!-- Text areas (Trellis bd7644f or later). document: a composer's body,
+     flat and filling the window as Geary's, on the view colour, the text
+     12px in (the boxed list's row inset, so it lines up with the rows
+     above). quote: quoted text, dim as .dim-label, on the same 12px inset. -->
+<kind element="textarea" name="document">background-color: -tr-system(textBackgroundColor, Canvas); padding: 12px</kind>
+<kind element="textarea" name="quote">color: -tr-system(dimTextColor, GrayText); padding: 0 12px</kind>
+<!-- GtkSwitch's size; the theme's drawSwitchInRect: draws the pill. -->
+<kind element="switch" name="default">-tr-size: 48 26</kind>
+
+<!-- libadwaita's radii: 6px for small things, 12px for cards and boxed
+     lists. -->
+<!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
+     small system font, which Trellis takes by default, is only 1pt
+     smaller under the theme (it serves small controls). -->
+<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
+<!-- AdwAvatar's 14 colours (Trellis 48a04bd picks one from the name as
+     libadwaita does). libadwaita draws each as a top-to-bottom gradient;
+     Trellis has no gradients, so each is the darker end, the one its text
+     colour was chosen against. The same in the dark style. -->
+<theme-tokens>--tr-avatar-1: #337fdc; --tr-avatar-1-text: #cfe1f5; --tr-avatar-2: #0f9ac8; --tr-avatar-2-text: #caeaf2; --tr-avatar-3: #29ae74; --tr-avatar-3-text: #cef8d8; --tr-avatar-4: #6ab85b; --tr-avatar-4-text: #e6f9d7; --tr-avatar-5: #d29d09; --tr-avatar-5-text: #f9f4e1; --tr-avatar-6: #d68400; --tr-avatar-6-text: #ffead1; --tr-avatar-7: #ed5b00; --tr-avatar-7-text: #ffe5c5; --tr-avatar-8: #e62d42; --tr-avatar-8-text: #f8d2ce; --tr-avatar-9: #e33b6a; --tr-avatar-9-text: #fac7de; --tr-avatar-10: #9945b5; --tr-avatar-10-text: #e7c2e8; --tr-avatar-11: #7a59ca; --tr-avatar-11-text: #d5d2f5; --tr-avatar-12: #b08952; --tr-avatar-12-text: #f2eade; --tr-avatar-13: #785336; --tr-avatar-13-text: #e5d6ca; --tr-avatar-14: #6e6d71; --tr-avatar-14-text: #d8d7d3</theme-tokens>
+
+<style>
+  /* .card and the boxed list: a raised surface, 12px corners. libadwaita
+     rings it with a 1px shade and a soft shadow; Trellis draws the ring. */
+  /* Cards and boxed lists: libadwaita's card shadow, whose 1px ring is
+     the border. */
+  .adw-card { gap: var(--tr-space-s); padding: 12px; border-radius: 12px;
+              background-color: -tr-system(cardBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator);
+              box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03); }
+  /* card kind= (Trellis 856b189), an in-content callout: the card tinted
+     with its kind's colour (the palette's callout colours), keeping the
+     card's ring; the text keeps its colours. */
+  .adw-card-info { background-color: -tr-system(calloutInfoColor, Highlight); }
+  .adw-card-success { background-color: -tr-system(calloutSuccessColor, Canvas); }
+  .adw-card-warning { background-color: -tr-system(calloutWarningColor, -tr-warning-background); }
+  .adw-card-error { background-color: -tr-system(calloutErrorColor, Canvas); }
+  /* A foldable row-list (Trellis 0.13.1 folded=, foldable=): a flat
+     chevron after the count, as the fallback's; the whole head toggles. */
+  .adw-row-list-toggle { align-self: center; width: 24px; height: 24px; margin-inline-start: -4px; }
+  .adw-row-list-foldable-no { display: none; }
+  .adw-boxed { border-radius: 12px; background-color: -tr-system(cardBackgroundColor, Canvas);
+               border: 1px solid -tr-system(cardShadeColor, -tr-separator);
+               -tr-separators: 1px solid -tr-system(cardSeparatorColor, -tr-separator);
+               box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03); }
+
+  /* AdwPreferencesGroup: a bold heading, a dim description, 12px down to
+     its boxed list. */
+  .adw-group { gap: 0; }
+  .adw-group-heading { font-weight: bold; }
+  .adw-group-description { color: -tr-system(dimTextColor, GrayText); margin-top: 2px; }
+  .adw-group-body { margin-top: 12px; }
+
+  /* AdwActionRow in a boxed list: at least 50px, 12px in from the sides,
+     a hairline between rows (the boxed list's -tr-separators); title in the regular
+     weight, subtitle smaller and dim. An unread row (Mail) is bold. */
+  .adw-row-list { gap: 0; }
+  .adw-row-list-head { align-items: baseline; gap: 6px; margin-bottom: 12px; }
+  .adw-row-list-heading { font-weight: bold; }
+  .adw-row-list-count { color: -tr-system(dimTextColor, GrayText); }
+  /* heading-end (Trellis 5e9ff8a): an accessory at the heading's end, as
+     AdwPreferencesGroup's header suffix. */
+  .adw-row-list-head-space { flex-grow: 1; }
+  .adw-row-list-head-end { align-items: center; gap: 6px; }
+  .adw-list-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
+  .adw-list-row:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+  .adw-list-row:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+  .adw-list-row-start { align-items: center; gap: 6px; }
+  .adw-list-row-end { align-items: center; gap: 6px; }
+  /* AdwActionRow's prefix icon: 16px, the text's colour. action= makes
+     the whole row activatable (Trellis 48a04bd or later). */
+  .adw-list-row-icon { width: 16px; height: 16px; }
+  .adw-list-row-icon- { display: none; }
+  .adw-list-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 2px; }
+  .adw-list-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  .adw-list-row-meta { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  /* detail (Trellis 5e9ff8a): a wrapping row under the subtitle, for
+     tags, lined up with the title as Geary's chips under a subject.
+     libadwaita's rows have no such part. */
+  .adw-list-row-detail { gap: 6px; flex-wrap: wrap; padding-top: 4px; align-items: center; }
+  .adw-list-row-unread-yes .adw-list-row-title { font-weight: bold; }
+  /* libadwaita's row:selected: the accent at 25% over the card, the
+     text unchanged (Highlight's text colours failed lint on it). */
+  .adw-list-row-selected-yes { background-color: -tr-system(listRowSelectedColor, Highlight); }
+  .adw-list-row-selected-yes .adw-list-row-subtitle { color: -tr-system(listRowSelectedDimTextColor, GrayText); }
+  .adw-list-row-selected-yes .adw-list-row-meta { color: -tr-system(listRowSelectedDimTextColor, GrayText); }
+
+  /* An entry row: a flat row. Inside a group or row-list the boxed list
+     draws round it and between rows; a run of bare entry rows (Mail's
+     compose) is separated by its container, or the app's own rules. */
+  /* AdwEntryRow: the row is the entry. Its title floats small and dim
+     above the value, inside the row; the field draws bare (the
+     entry-field kind below) and the row takes the focus ring (the
+     entry-row focus kind). 58px tall, as libadwaita's. */
+  .adw-entry-row { align-items: center; gap: 8px; min-height: 58px; padding: 6px 12px 7px 12px; border-radius: 12px; }
+  .adw-entry-row-main { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 0; }
+  .adw-entry-row-label { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  .adw-entry-row-field { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  /* The focus ring follows the boxed list's shape: only the list's outer
+     corners are rounded (12px), the top of its first row and the bottom
+     of its last. */
+  /* The ring is an outline inset 2px, as libadwaita's: it takes no
+     space, so focusing a row moves nothing (Trellis 023225a or later
+     draws it, following these corners). */
+  .adw-entry-row-wrap { border-radius: 0; }
+  .adw-entry-row-wrap:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+  .adw-entry-row-wrap:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+  /* layout="inline" (Mail's compose headers, Geary's look): the title
+     beside the field, dim and vertically centred, in a 46px row. Trellis
+     lines a group's inline titles up in one column. */
+  .adw-entry-row-layout-inline { min-height: 46px; padding: 4px 12px; }
+  .adw-entry-row-layout-inline .adw-entry-row-main { flex-direction: row; align-items: center; gap: 12px; }
+  .adw-entry-row-layout-inline .adw-entry-row-label { font-size: var(--tr-font-size); min-width: 56px; flex-shrink: 0; }
+  .adw-entry-row-end { align-items: center; gap: 6px; }
+  /* Help (and an invalid row's message) under the field, as a caption:
+     libadwaita's dim 12px row text, lined up with the row's text. */
+  .adw-entry-row-meta { gap: 12px; margin: 0 12px 8px 12px; }
+  .adw-entry-row-help { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  .adw-entry-row-status { font-size: var(--tr-small-font-size); flex-shrink: 0; }
+  .adw-entry-row-status-success { color: -tr-success; }
+  .adw-entry-row-status-error { color: -tr-error; }
+  .adw-entry-row-count { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); flex-shrink: 0; }
+
+  /* AdwSwitchRow: an action row (title, dim subtitle) with GNOME's
+     48x26 switch at the end; Trellis makes the whole row toggle it. */
+  .adw-switch-row { align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; }
+  .adw-switch-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+  .adw-switch-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  .adw-switch-row-end { align-items: center; flex-shrink: 0; }
+
+  /* AdwBanner: the accent's tint across the window, the text centred,
+     its button at the end. Narrow, as AdwBanner does, the button goes
+     under the text (at the end) and the title over it, so the text keeps
+     a readable measure (the pack gallery's stress view at 480 squeezed
+     it to one letter a line). */
+  .adw-banner { align-items: center; gap: 6px 12px; min-height: 46px; padding: 6px 12px; flex-wrap: wrap;
+                background-color: -tr-system(bannerBackgroundColor, Highlight); }
+  .adw-banner-body { flex-grow: 1; flex-shrink: 1; flex-basis: 240px; min-width: 160px; flex-wrap: wrap;
+                     gap: 0 6px; justify-content: center; align-items: baseline; }
+  .adw-banner-title { font-weight: bold; flex-shrink: 0; color: -tr-system(bannerTextColor, CanvasText); }
+  .adw-banner-text { flex-shrink: 1; min-width: 120px; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
+  .adw-banner-actions { gap: 6px; margin-left: auto; }
+  .adw-banner-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
+  .adw-banner-warning .adw-banner-text { color: -tr-system(warningTextColor, -tr-warning-text); }
+  /* kind="error", as kind="warning": libadwaita's error colours (it has
+     no error banner; AdwBanner is a full-width strip). */
+  .adw-banner-error { background-color: -tr-system(errorBackgroundColor, Canvas); }
+  .adw-banner-error .adw-banner-text { color: -tr-system(errorTextColor, var(--tr-danger)); }
+  .adw-banner-error .adw-banner-title { color: -tr-system(errorTextColor, var(--tr-danger)); }
+  .adw-banner-warning .adw-banner-title { color: -tr-system(warningTextColor, -tr-warning-text); }
+
+  /* AdwToast: a dark pill at the bottom centre, 12px from the edge; the
+     text 12px in, an Undo button at its end. */
+  .adw-toast { align-self: center; align-items: center; gap: 6px; min-height: 36px;
+               padding: 6px 6px 6px 18px; margin-bottom: 12px; border-radius: 999px;
+               background-color: -tr-system(toastBackgroundColor, CanvasText); }
+  .adw-toast-text { color: -tr-system(toastTextColor, Canvas); }
+  .adw-toast-actions { gap: 6px; }
+
+  /* Tags and badges: small pills. A badge is the dim count pill at a row's
+     end (a sidebar row's count). */
+  .adw-tag { align-self: center; align-items: center; min-height: 20px; padding: 0 8px; border-radius: 999px;
+             background-color: ButtonFace; }
+  .adw-tag-label { font-size: var(--tr-small-font-size); }
+  .adw-tag-accent { background-color: AccentColor; }
+  .adw-tag-accent .adw-tag-label { color: AccentColorText; }
+  .adw-tag-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
+  .adw-tag-warning .adw-tag-label { color: -tr-system(warningTextColor, -tr-warning-text); }
+  .adw-tag-success .adw-tag-label { color: var(--tr-success); }
+  .adw-tag-error .adw-tag-label { color: var(--tr-danger); }
+  .adw-badge { align-self: center; align-items: center; min-width: 20px; padding: 0 6px; border-radius: 999px;
+               background-color: ButtonFace; }
+  .adw-badge-label { font-size: var(--tr-small-font-size); text-align: center; }
+
+  /* AdwStatusPage: a large dim icon, a title, the text, centred. */
+  .adw-empty-state { flex-grow: 1; align-items: center; justify-content: center; gap: 12px; padding: 36px 12px; }
+  .adw-empty-state-icon { width: 64px; height: 64px; opacity: 0.55; }
+  .adw-empty-state-icon- { display: none; }
+  .adw-empty-state-title { font-size: var(--tr-title-font-size); font-weight: bold; }
+  .adw-empty-state-text { color: -tr-system(dimTextColor, GrayText); text-align: center; }
+  .adw-empty-state-actions { gap: 12px; margin-top: 12px; }
+  /* AdwStatusPage at the top of a page (compact="yes"): it doesn't fill
+     the page; the icon, a title-2 heading and a dim line. */
+  .adw-empty-state-compact-yes { flex-grow: 0; gap: 6px; padding: 4px 12px 12px 12px; }
+  .adw-empty-state-compact-yes .adw-empty-state-title { font-size: 20px; }
+
+  /* AdwClamp: content centred at 520px at most, 12px from the edges. */
+  .adw-page { flex-grow: 1; align-items: center; padding: 24px 12px 30px 12px; }
+  .adw-page-body { width: 100%; max-width: 520px; gap: 24px; }
+
+  .adw-form-actions { align-items: center; gap: 12px; padding: 12px; }
+  .adw-form-actions-hint { flex-grow: 1; flex-shrink: 1; min-width: 0; align-items: center; gap: 6px; }
+  .adw-form-actions-buttons { align-items: center; gap: 12px; flex-shrink: 0; }
+
+  /* GtkShortcutLabel's keycap: a 6px-round key with a faint outline and
+     a heavier bottom edge, the label a size smaller. */
+  .adw-kbd { align-self: center; min-width: 20px; min-height: 22px; padding: 0 6px; border-radius: 6px;
+             border: 1px solid -tr-system(cardShadeColor, -tr-separator); border-bottom-width: 2px;
+             justify-content: center; align-items: center; }
+  .adw-kbd-label { font-size: var(--tr-small-font-size); }
+
+  /* The captions Trellis moves under a group's boxed list. */
+  .adw-group-footer { gap: 2px; margin-top: 6px; }
+  /* AdwAlertDialog: 372px wide (300 at least), 18px corners; the heading
+     32px down and 10px over the body, both centred; the responses share
+     the bottom row equally, 44px tall with 12px corners, 21px under the
+     message and 24px from the edges (Trellis 6c8c939 styles a dialog's
+     buttons with the pack's rules). */
+  .adw-dialog { width: 372px; gap: 10px; padding: 32px 24px 24px 24px; border-radius: 18px;
+                background-color: -tr-system(dialogBackgroundColor, Canvas); border: 1px solid -tr-system(cardShadeColor, -tr-separator); }
+  .adw-dialog-title { font-size: var(--tr-title-font-size); font-weight: bold; text-align: center; }
+  .adw-dialog-text { text-align: center; }
+  .adw-dialog-content { gap: 6px; margin-top: 8px; }
+  .adw-dialog-actions { gap: 12px; margin-top: 11px; }
+  .adw-dialog-actions > button { flex-grow: 1; flex-basis: 0; height: 44px; border-radius: 12px; }
+
+  /* .navigation-sidebar: rows 6px in from the sidebar's sides, 6px
+     corners, the selected one shaded (not the accent); a count dim at the
+     end, a shortcut dimmer. */
+  .adw-nav-sidebar { gap: 2px; padding: 6px; background-color: -tr-system(sidebarBackgroundColor, -tr-window-background); }
+  .adw-nav-item { align-items: center; gap: 12px; min-height: 34px; padding: 0 6px 0 10px; border-radius: 6px; }
+  .adw-nav-item-selected-yes { background-color: -tr-system(sidebarSelectedColor, ButtonFace); }
+  .adw-nav-item-icon { width: 16px; height: 16px; }
+  .adw-nav-item-icon- { display: none; }
+  .adw-nav-item-space { flex-grow: 1; }
+  /* In a narrow sidebar the title gives way (ellipsised), never the badge
+     or the key hint. */
+  .adw-nav-item-title { flex-shrink: 1; min-width: 0; text-align: left; }
+  .adw-nav-item-badge-box { flex-shrink: 0; }
+  .adw-nav-item-key { flex-shrink: 0; }
+  .adw-nav-item-badge { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  .adw-nav-item-badge- { display: none; }
+  /* badge-kind="accent" (a count that needs you, Trellis 023225a): the
+     badge of libadwaita's AdwIndicatorBin with .needs-attention, an
+     accent pill with bold accent-foreground text, at caption size. */
+  .adw-nav-item-badge-box { align-items: center; }
+  .adw-nav-item-badge-kind-accent { background-color: AccentColor; border-radius: 999px; padding: 1px 6px; }
+  .adw-nav-item-badge-kind-accent .adw-nav-item-badge { color: -tr-system(accentTextColor, AccentColorText); font-weight: bold; }
+  /* warning and error (Trellis 5c31e59): the same pill in libadwaita's
+     warning and error fills, with their foregrounds. */
+  .adw-nav-item-badge-kind-warning { background-color: -tr-system(warningFillColor, -tr-warning-background); border-radius: 999px; padding: 1px 6px; }
+  .adw-nav-item-badge-kind-warning .adw-nav-item-badge { color: -tr-system(warningFillTextColor, -tr-warning-text); font-weight: bold; }
+  .adw-nav-item-badge-kind-error { background-color: -tr-system(errorFillColor, -tr-error); border-radius: 999px; padding: 1px 6px; }
+  .adw-nav-item-badge-kind-error .adw-nav-item-badge { color: white; font-weight: bold; }
+  .adw-nav-item-key { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); opacity: 0.7; }
+</style>
+
+<component name="tag" description="A short status label on a row">
+  <prop name="kind" type="enum" values="neutral, accent, warning, success, error" default="neutral"/>
+  <prop name="text" type="string" default=""/>
+  <row class="adw-tag adw-tag-{kind}"><label id="tr-tag-text" class="adw-tag-label">{text}</label></row>
+</component>
+
+<component name="badge" description="A count">
+  <prop name="count" type="string" default=""/>
+  <row class="adw-badge"><label class="adw-badge-label">{count}</label></row>
+</component>
+
+<component name="card" description="A grouped block of content">
+  <prop name="kind" type="enum" values="neutral, info, success, warning, error" default="neutral"/>
+  <column class="adw-card adw-card-{kind}"><slot/></column>
+</component>
+
+<component name="group" description="A titled set of rows">
+  <prop name="heading" type="string" default=""/>
+  <prop name="description" type="string" default=""/>
+  <column class="adw-group">
+    <label class="adw-group-heading">{heading}</label>
+    <label class="adw-group-description" wraps="yes">{description}</label>
+    <column class="adw-group-body adw-boxed"><slot/></column>
+    <!-- Its entry rows' captions (help, status, count) under the boxed
+         list, as libadwaita has no help inside an AdwEntryRow. -->
+    <column id="tr-group-footer" class="adw-group-footer"/>
+  </column>
+</component>
+
+<component name="empty-state" description="Nothing to show yet">
+  <prop name="title" type="string" default=""/>
+  <prop name="text" type="string" default=""/>
+  <prop name="compact" type="boolean" default="no"/>
+  <column class="adw-empty-state adw-empty-state-compact-{compact}">
+    <label class="adw-empty-state-icon adw-empty-state-icon-{icon}" icon="{icon}"/>
+    <label class="adw-empty-state-title">{title}</label>
+    <label id="tr-empty-state-text" class="adw-empty-state-text" wraps="yes">{text}</label>
+    <row class="adw-empty-state-actions"><slot/></row>
+  </column>
+</component>
+
+<component name="banner" description="A lasting message across the window">
+  <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
+  <prop name="text" type="string" default=""/>
+  <prop name="title" type="string" default=""/>
+  <row class="adw-banner adw-banner-{kind}">
+    <!-- AdwBanner has one line of text: a title, when given, leads it in
+         bold (Trellis hides the label when it's empty). -->
+    <row class="adw-banner-body">
+      <label id="tr-banner-title" class="adw-banner-title">{title}</label>
+      <label id="tr-banner-text" class="adw-banner-text" wraps="yes">{text}</label>
+    </row>
+    <row class="adw-banner-actions"><slot/></row>
+  </row>
+</component>
+
+<component name="row-list" description="A list of things to act on">
+  <prop name="heading" type="string" default=""/>
+  <prop name="count" type="string" default=""/>
+  <prop name="foldable" type="boolean" default="no"/>
+  <prop name="folded" type="boolean" default="no"/>
+  <prop name="action" type="string" default=""/>
+  <prop name="autosave" type="string" default=""/>
+  <column class="adw-row-list">
+    <row class="adw-row-list-head"><label class="adw-row-list-heading">{heading}</label><label class="adw-row-list-count">{count}</label><button id="tr-fold-toggle" class="adw-row-list-toggle adw-row-list-foldable-{foldable}" bordered="no" icon="chevron-down"/><box class="adw-row-list-head-space"/><row class="adw-row-list-head-end"><slot name="heading-end"/></row></row>
+    <column class="adw-row-list-rows adw-boxed"><slot/></column>
+  </column>
+</component>
+
+<component name="list-row" description="One row of a row-list">
+  <prop name="title" type="string" default=""/>
+  <prop name="subtitle" type="string" default=""/>
+  <prop name="meta" type="string" default=""/>
+  <prop name="unread" type="boolean" default="no"/>
+  <prop name="selected" type="boolean" default="no"/>
+  <prop name="action" type="string" default=""/>
+  <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
+    <row class="adw-list-row-start"><label class="adw-list-row-icon adw-list-row-icon-{icon}" icon="{icon}"/><slot name="start"/></row>
+    <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label><row class="adw-list-row-detail"><slot name="detail"/></row></column>
+    <label class="adw-list-row-meta">{meta}</label>
+    <row class="adw-list-row-end"><slot name="end"/></row>
+  </row>
+</component>
+
+<component name="entry-row" description="A labelled field (a field, tokens or textarea child)">
+  <prop name="label" type="string" default=""/>
+  <prop name="help" type="string" default=""/>
+  <prop name="invalid" type="string" default=""/>
+  <prop name="status" type="string" default=""/>
+  <prop name="status-kind" type="enum" values="none, success, error" default="none"/>
+  <prop name="count" type="string" default=""/>
+  <prop name="layout" type="enum" values="stacked, inline" default="stacked"/>
+  <column class="adw-entry-row-wrap">
+    <row class="adw-entry-row adw-entry-row-layout-{layout}">
+      <column class="adw-entry-row-main">
+        <label id="tr-entry-row-label" class="adw-entry-row-label">{label}</label>
+        <column class="adw-entry-row-field"><slot/></column>
+      </column>
+      <row class="adw-entry-row-end"><slot name="end"/></row>
+    </row>
+    <!-- Under the row, as a caption: help (or the invalid message) at
+         the start, a status ("Name available") and a count at the end. -->
+    <row id="tr-entry-row-meta" class="adw-entry-row-meta">
+      <label id="tr-entry-row-help" class="adw-entry-row-help" wraps="yes">{help}</label>
+      <label id="tr-entry-row-status" class="adw-entry-row-status adw-entry-row-status-{status-kind}">{status}</label>
+      <label id="tr-entry-row-count" class="adw-entry-row-count">{count}</label>
+    </row>
+  </column>
+</component>
+
+<component name="page" description="A page of content, centred at a readable width (AdwClamp)">
+  <column class="adw-page"><column class="adw-page-body"><slot/></column></column>
+</component>
+
+<component name="form-actions" description="A form's commit buttons (and a hint), placed by the pack">
+  <!-- form-actions-placement="header" moves the buttons into the header
+     bar (Cancel at the start, the suggested action at the end) and hides
+     this row; it's drawn only without a header. -->
+  <row class="adw-form-actions">
+    <row class="adw-form-actions-hint"><slot name="hint"/></row>
+    <row class="adw-form-actions-buttons"><slot/></row>
+  </row>
+</component>
+
+<component name="kbd" description="A key, as on the keyboard (a keycap)">
+  <prop name="text" type="string" default=""/>
+  <row class="adw-kbd"><label id="tr-kbd-text" class="adw-kbd-label">{text}</label></row>
+</component>
+
+<component name="switch-row" description="An on/off setting: a title (and subtitle) with a switch at the end">
+  <prop name="title" type="string" default=""/>
+  <prop name="subtitle" type="string" default=""/>
+  <row class="adw-switch-row">
+    <column class="adw-switch-row-text">
+      <label class="adw-switch-row-title" wraps="yes">{title}</label>
+      <label class="adw-switch-row-subtitle" wraps="yes">{subtitle}</label>
+    </column>
+    <row class="adw-switch-row-end"><slot/></row>
+  </row>
+</component>
+
+<component name="toast" description="A passing message with an undo">
+  <prop name="text" type="string" default=""/>
+  <prop name="timeout" type="number" min="0" default="5"/>
+  <row class="adw-toast">
+    <label id="tr-toast-text" class="adw-toast-text">{text}</label>
+    <row class="adw-toast-actions"><slot/></row>
+  </row>
+</component>
+
+<component name="dialog" description="A question the window asks">
+  <prop name="title" type="string" default=""/>
+  <prop name="text" type="string" default=""/>
+  <column class="adw-dialog">
+    <label id="tr-dialog-title" class="adw-dialog-title" wraps="yes">{title}</label>
+    <label id="tr-dialog-text" class="adw-dialog-text" wraps="yes">{text}</label>
+    <column class="adw-dialog-content"><slot/></column>
+    <row id="tr-dialog-actions" class="adw-dialog-actions"/>
+  </column>
+</component>
+
+<component name="nav-sidebar" description="The window's top-level places">
+  <column class="adw-nav-sidebar"><slot/></column>
+</component>
+
+<component name="nav-item" description="One place in a nav-sidebar">
+  <prop name="title" type="string" required="yes"/>
+  <prop name="action" type="string" required="yes"/>
+  <prop name="badge" type="string" default=""/>
+  <prop name="key" type="string" default=""/>
+  <prop name="selected" type="boolean" default="no"/>
+  <prop name="badge-kind" type="enum" values="neutral, accent, warning, error" default="neutral"/>
+  <row class="adw-nav-item adw-nav-item-selected-{selected}">
+    <label class="adw-nav-item-icon adw-nav-item-icon-{icon}" icon="{icon}"/>
+    <button class="adw-nav-item-title" bordered="no" action="{action}" arg="{arg}">{title}</button>
+    <box class="adw-nav-item-space"/>
+    <row class="adw-nav-item-badge-box adw-nav-item-badge-kind-{badge-kind} adw-nav-item-badge-{badge}"><label class="adw-nav-item-badge">{badge}</label></row>
+    <label class="adw-nav-item-key">{key}</label>
+  </row>
+</component>
+
+</components>

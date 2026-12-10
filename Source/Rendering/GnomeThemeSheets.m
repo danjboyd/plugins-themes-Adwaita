@@ -34,7 +34,14 @@
    shadow around the sheet. libs-gui tells the theme each step of the
    slide (-sheet:revealed:inWindow:), so the dim fades in with it and the
    shadow follows the part of the sheet that is out. A sheet that went
-   the old way (a separate window) gets the dim whole and no shadow. */
+   the old way (a separate window) gets the dim whole and no shadow.
+
+   Trellis's <dialog> (AdwAlertDialog) is a borderless child panel over
+   its window, not a sheet. Trellis posts TRDialogWillShowNotification and
+   TRDialogDidEndNotification with the window as object and the panel
+   under TRDialogPanel; the theme names them by string, so it needs no
+   Trellis to build. The window then draws libadwaita's floating-sheet
+   dimming and shadow behind the panel, the same way. */
 
 #import <AppKit/AppKit.h>
 #import <GNUstepGUI/GSTheme.h>
@@ -51,6 +58,20 @@
 }
 - (id) initWithParent: (NSWindow *)parent;
 @end
+
+/* Behind a Trellis dialog: the dim and the dialog's shadow. */
+@interface GnomeThemeDialogOverlay : NSView
+{
+@public
+  NSWindow *_parent; /* not retained: the overlay is its subview */
+  NSWindow *_panel;  /* not retained: taken out before the panel goes */
+  NSColor *_panelBackground; /* the panel's own, put back at the end */
+}
+@end
+
+static NSString *const GnomeThemeTrellisDialogWillShow = @"TRDialogWillShowNotification";
+static NSString *const GnomeThemeTrellisDialogDidEnd = @"TRDialogDidEndNotification";
+static NSString *const GnomeThemeTrellisDialogPanelKey = @"TRDialogPanel";
 
 @interface GnomeThemeSheetObserver : NSObject
 @end
@@ -233,7 +254,255 @@ GnomeThemeSheetOutline (NSRect rect, CGFloat radius)
 }
 @end
 
+/* One CSS box-shadow, roughly: a blurred shadow is layers of faint
+   rounded rectangles, each a step larger, which add up to a soft edge. */
+static void
+GnomeThemeDialogShadowLayer (NSRect rect, CGFloat radius, CGFloat y,
+			     CGFloat blur, CGFloat spread, CGFloat alpha)
+{
+  int i, steps = MAX (2, (int)ceil (blur / 2));
+
+  for (i = 1; i <= steps; i++)
+    {
+      /* From the spread edge out to spread + blur. */
+      CGFloat grow = spread + blur * ((CGFloat)i / steps) - blur / 2;
+      NSRect r = NSInsetRect (rect, -grow, -grow);
+
+      if (NSWidth (r) <= 0 || NSHeight (r) <= 0)
+	{
+	  continue;
+	}
+      r.origin.y -= y; /* down the screen: GNUstep's y grows up */
+      [[NSColor colorWithCalibratedRed: 0 green: 0 blue: 6.0 / 255
+				 alpha: alpha / steps] set];
+      [[NSBezierPath bezierPathWithRoundedRect: r
+				       xRadius: MAX (0, radius + grow)
+				       yRadius: MAX (0, radius + grow)] fill];
+    }
+}
+
+@implementation GnomeThemeDialogOverlay
+
+- (void) dealloc
+{
+  RELEASE (_panelBackground);
+  [super dealloc];
+}
+
+- (id) initWithParent: (NSWindow *)parent panel: (NSWindow *)panel
+{
+  /* All of the window, its header bar too, as libadwaita dims it. */
+  self = [super initWithFrame: [[[parent contentView] superview] bounds]];
+  if (self != nil)
+    {
+      _parent = parent;
+      _panel = panel;
+      [self setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    }
+  return self;
+}
+
+- (NSView *) hitTest: (NSPoint)point
+{
+  return nil;
+}
+
+- (BOOL) isOpaque
+{
+  return NO;
+}
+
+- (void) drawRect: (NSRect)dirty
+{
+  BOOL dark = GnomeThemeSheetDark ();
+  NSRect bounds = [self bounds];
+  NSRect rect;
+  CGFloat radius;
+
+  /* floating-sheet > dimming: the shade colour doubled, 7% light and
+     25% dark in libadwaita, so 14% and 50%. */
+  [[NSColor colorWithCalibratedRed: 0 green: 0 blue: 6.0 / 255
+			     alpha: dark ? 0.50 : 0.14] set];
+  NSRectFillUsingOperation (bounds, NSCompositeSourceOver);
+  /* Trellis tells before the panel is ordered front, so the window is
+     dimmed, with the shadow, when the dialog appears. */
+  if (_panel == nil)
+    {
+      return;
+    }
+  {
+    NSRect frame = [_panel frame];
+    NSPoint origin = [_parent convertScreenToBase: frame.origin];
+
+    rect = [self convertRect: NSMakeRect (origin.x, origin.y,
+					  NSWidth (frame), NSHeight (frame))
+		    fromView: nil];
+  }
+  /* AdwAlertDialog's corners (the pack's .adw-dialog). */
+  radius = MIN (18, MIN (NSWidth (rect), NSHeight (rect)) / 2);
+  /* floating-sheet > sheet: 0 2px 8px 2px 7%, 0 3px 20px 10px 5%,
+     0 6px 32px 16px 2%, and a 1px ring at 5%. Dark gets the same, as in
+     libadwaita: the dim already darkens around it. */
+  [NSGraphicsContext saveGraphicsState];
+  GnomeThemeDialogShadowLayer (rect, radius, 6, 32, 16, 0.02);
+  GnomeThemeDialogShadowLayer (rect, radius, 3, 20, 10, 0.05);
+  GnomeThemeDialogShadowLayer (rect, radius, 2, 8, 2, 0.07);
+  [[NSColor colorWithCalibratedRed: 0 green: 0 blue: 6.0 / 255 alpha: 0.05] set];
+  [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect (rect, -0.5, -0.5)
+				   xRadius: radius + 0.5
+				   yRadius: radius + 0.5] stroke];
+  [NSGraphicsContext restoreGraphicsState];
+}
+@end
+
+/* The dialog's panel is a rectangle and its corners, outside the rounded
+   dialog, show its window background. X doesn't blend it over the
+   window, so while the window is dimmed that background is the dimmed
+   window colour: the corners then match what is around them. */
+static void
+GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
+{
+  NSWindow *panel = overlay->_panel;
+  NSColor *under;
+  CGFloat r, g, b, a, dim;
+
+  if (panel == nil)
+    {
+      return;
+    }
+  if (overlay->_panelBackground == nil)
+    {
+      ASSIGN (overlay->_panelBackground, [panel backgroundColor]);
+    }
+  under = [[overlay->_parent backgroundColor]
+	    colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  if (under == nil)
+    {
+      return;
+    }
+  [under getRed: &r green: &g blue: &b alpha: &a];
+  dim = GnomeThemeSheetDark () ? 0.50 : 0.14;
+  [panel setBackgroundColor:
+	   [NSColor colorWithCalibratedRed: r * (1 - dim)
+				     green: g * (1 - dim)
+				      blue: b * (1 - dim) + (6.0 / 255) * dim
+				     alpha: 1]];
+  /* Better, what the window shows there now, dimmed and with the
+     shadow: read back from its buffer once it is drawn. */
+  {
+    NSView *frameView = [[overlay->_parent contentView] superview];
+    NSRect frame = [panel frame];
+    NSPoint origin = [overlay->_parent convertScreenToBase: frame.origin];
+    NSRect under = NSIntersectionRect ([frameView bounds],
+      [frameView convertRect: NSMakeRect (origin.x, origin.y,
+					  NSWidth (frame), NSHeight (frame))
+		    fromView: nil]);
+    NSBitmapImageRep *rep = nil;
+
+    if (NSEqualSizes (under.size, frame.size))
+      {
+	[overlay->_parent displayIfNeeded];
+	[frameView lockFocus];
+	rep = [[NSBitmapImageRep alloc] initWithFocusedViewRect: under];
+	[frameView unlockFocus];
+      }
+    if (rep != nil)
+      {
+	NSImage *image = [[NSImage alloc] initWithSize: frame.size];
+
+	[image addRepresentation: rep];
+	[panel setBackgroundColor: [NSColor colorWithPatternImage: image]];
+	RELEASE (image);
+	RELEASE (rep);
+      }
+  }
+  [panel display];
+}
+
+static void
+GnomeThemeDialogPanelGiveBack (GnomeThemeDialogOverlay *overlay)
+{
+  if (overlay->_panel != nil && overlay->_panelBackground != nil)
+    {
+      [overlay->_panel setBackgroundColor: overlay->_panelBackground];
+    }
+  DESTROY (overlay->_panelBackground);
+  overlay->_panel = nil;
+}
+
+static GnomeThemeDialogOverlay *
+GnomeThemeDialogOverlayOf (NSWindow *parent)
+{
+  NSEnumerator *e = [[[[parent contentView] superview] subviews]
+		      objectEnumerator];
+  NSView *view;
+
+  while ((view = [e nextObject]) != nil)
+    {
+      if ([view isKindOfClass: [GnomeThemeDialogOverlay class]])
+	{
+	  return (GnomeThemeDialogOverlay *)view;
+	}
+    }
+  return nil;
+}
+
 @implementation GnomeThemeSheetObserver
+
+- (void) trellisDialogWillShow: (NSNotification *)notification
+{
+  NSWindow *parent = [notification object];
+  NSWindow *panel = [[notification userInfo]
+		      objectForKey: GnomeThemeTrellisDialogPanelKey];
+  NSView *frameView = [[parent contentView] superview];
+  GnomeThemeDialogOverlay *overlay;
+
+  if ([parent isKindOfClass: [NSWindow class]] == NO || frameView == nil)
+    {
+      return;
+    }
+  if ([panel isKindOfClass: [NSWindow class]] == NO)
+    {
+      panel = nil;
+    }
+  overlay = GnomeThemeDialogOverlayOf (parent);
+  if (overlay != nil)
+    {
+      if (overlay->_panel != panel)
+	{
+	  GnomeThemeDialogPanelGiveBack (overlay);
+	  overlay->_panel = panel;
+	}
+    }
+  else
+    {
+      overlay = [[GnomeThemeDialogOverlay alloc] initWithParent: parent
+							  panel: panel];
+      [frameView addSubview: overlay positioned: NSWindowAbove relativeTo: nil];
+      RELEASE (overlay);
+    }
+  [overlay setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  GnomeThemeDialogPanelTakeDim (overlay);
+}
+
+- (void) trellisDialogDidEnd: (NSNotification *)notification
+{
+  NSWindow *parent = [notification object];
+  GnomeThemeDialogOverlay *overlay;
+
+  if ([parent isKindOfClass: [NSWindow class]] == NO)
+    {
+      return;
+    }
+  overlay = GnomeThemeDialogOverlayOf (parent);
+  if (overlay != nil)
+    {
+      GnomeThemeDialogPanelGiveBack (overlay);
+      [overlay removeFromSuperview];
+      [[[parent contentView] superview] setNeedsDisplay: YES];
+    }
+}
 
 static GnomeThemeSheetOverlay *
 GnomeThemeSheetOverlayOf (NSWindow *parent)
@@ -323,6 +592,14 @@ GnomeThemeSheetsStart (void)
 	     selector: @selector(didEndSheet:)
 		 name: NSWindowDidEndSheetNotification
 	       object: nil];
+  [center addObserver: observer
+	     selector: @selector(trellisDialogWillShow:)
+		 name: GnomeThemeTrellisDialogWillShow
+	       object: nil];
+  [center addObserver: observer
+	     selector: @selector(trellisDialogDidEnd:)
+		 name: GnomeThemeTrellisDialogDidEnd
+	       object: nil];
 }
 
 void
@@ -343,10 +620,17 @@ GnomeThemeSheetsStop (void)
   while ((window = [e nextObject]) != nil)
     {
       GnomeThemeSheetOverlay *overlay = GnomeThemeSheetOverlayOf (window);
+      GnomeThemeDialogOverlay *dim = GnomeThemeDialogOverlayOf (window);
 
       if (overlay != nil)
 	{
 	  [overlay removeFromSuperview];
+	  [[[window contentView] superview] setNeedsDisplay: YES];
+	}
+      if (dim != nil)
+	{
+	  GnomeThemeDialogPanelGiveBack (dim);
+	  [dim removeFromSuperview];
 	  [[[window contentView] superview] setNeedsDisplay: YES];
 	}
     }

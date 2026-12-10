@@ -66,6 +66,9 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"controlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#7a7a7a") forKey: @"disabledControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedControlColor"];
+  /* accent_fg_color: text on an accent fill, white for every accent.
+     Trellis reads it for --tr-accent-text (CSS AccentColorText). */
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"accentTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#99c1f1") forKey: @"alternateSelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#102d4d") forKey: @"alternateSelectedControlTextColor"];
@@ -145,6 +148,9 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
      in the light palette; #78aeed (accent_color) is for accent text, links
      and focus rings (highlightColor, keyboardFocusIndicatorColor). */
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedControlColor"];
+  /* accent_fg_color: text on an accent fill, white for every accent.
+     Trellis reads it for --tr-accent-text (CSS AccentColorText). */
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"accentTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#4f7cb8") forKey: @"alternateSelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"alternateSelectedControlTextColor"];
@@ -424,6 +430,138 @@ GnomeThemeApplyAccent(NSColorList *colors, NSString *name, BOOL dark)
     }
 }
 
+/* Surfaces for Trellis's role pack (Resources/Trellis/roles.trellis reads
+   them with -tr-system()): libadwaita 1.7's card, dialog and sidebar
+   colours, AdwToast's and AdwBanner's, and dim text (the foreground at
+   55%, .dim-label), from the palette already chosen so the accent, dark
+   style and high contrast carry over. */
+static void
+GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
+{
+  NSColor *window = [colors colorWithKey: @"windowBackgroundColor"];
+  NSColor *text = [colors colorWithKey: @"controlTextColor"];
+  NSColor *accent = [colors colorWithKey: @"selectedControlColor"];
+  NSColor *white = [NSColor whiteColor];
+  NSColor *black = [NSColor blackColor];
+  NSColor *card = dark ? [window blendedColorWithFraction: 0.08 ofColor: white] : white;
+  NSColor *sidebar = dark ? GnomeThemeColorFromHex (@"#2e2e32") : GnomeThemeColorFromHex (@"#ebebed");
+
+  [colors setColor: card forKey: @"cardBackgroundColor"];
+  /* The ring libadwaita draws round a card (its shadow too, which Trellis
+     doesn't draw): darker than the window in both styles; the foreground
+     at half in high contrast, as its outlines. */
+  [colors setColor: (highContrast ? [window blendedColorWithFraction: 0.5 ofColor: text]
+                     : [window blendedColorWithFraction: (dark ? 0.36 : 0.12) ofColor: black])
+            forKey: @"cardShadeColor"];
+  /* libadwaita's row separators in a boxed list: rgba(0,0,6) at 7% over
+     the card, 36% in dark; the outline colour in high contrast. */
+  [colors setColor: (highContrast ? [card blendedColorWithFraction: 0.5 ofColor: text]
+                     : [card blendedColorWithFraction: (dark ? 0.36 : 0.07) ofColor: GnomeThemeColorFromHex (@"#000006")])
+            forKey: @"cardSeparatorColor"];
+  /* libadwaita 1.7's success_color: success_bg_color (green_4 light,
+     green_5 dark) at Oklab L <= 0.5 light, >= 0.85 dark, i.e. #007c3d and
+     #78e9ab. Trellis reads systemGreenColor for -tr-success and
+     successTextColor for -tr-success-text (small status text). */
+  {
+    NSColor *success = GnomeThemeStandaloneAccent (GnomeThemeColorFromHex (dark ? @"#26a269" : @"#2ec27e"), dark);
+
+    [colors setColor: success forKey: @"systemGreenColor"];
+    [colors setColor: success forKey: @"successTextColor"];
+  }
+  /* The destructive colour by a plain name, for a pack's invalid states. */
+  if ([colors colorWithKey: @"GnomeThemeDestructiveTextColor"] != nil)
+    {
+      [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"destructiveColor"];
+      /* Trellis's -tr-error (an invalid entry-row's text) reads
+         systemRedColor: libadwaita's error_color, not pure red. */
+      [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"systemRedColor"];
+    }
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
+  [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
+  [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];
+  /* AdwToast: a dark pill in both styles, white text. */
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#48484d") : GnomeThemeColorFromHex (@"#303034"))
+            forKey: @"toastBackgroundColor"];
+  [colors setColor: white forKey: @"toastTextColor"];
+  /* AdwBanner: the accent at 30% over the window, the window's text. */
+  [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: accent] forKey: @"bannerBackgroundColor"];
+  [colors setColor: text forKey: @"bannerTextColor"];
+  /* A warning banner or tag (Trellis's kind="warning"): Trellis's own
+     tint is a fixed light pair, a cream strip in the dark style. Here it
+     is libadwaita's warning_bg_color at 30% over the window, as the
+     banner takes the accent, and the text libadwaita's warning_color
+     (warning_bg_color in Oklab, lightness at most 0.5, at least 0.85 in
+     dark). */
+  {
+    NSColor *warning = GnomeThemeColorFromHex (dark ? @"#cd9309" : @"#e5a50a");
+
+    [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: warning]
+              forKey: @"warningBackgroundColor"];
+    [colors setColor: GnomeThemeStandaloneAccent (warning, dark)
+              forKey: @"warningTextColor"];
+    /* A warning pill (a nav-item's badge-kind="warning"): the fill
+       itself, and libadwaita's warning_fg_color, black at 80% over it. */
+    [colors setColor: warning forKey: @"warningFillColor"];
+    [colors setColor: [warning blendedColorWithFraction: 0.8 ofColor: black]
+              forKey: @"warningFillTextColor"];
+  }
+  /* An error banner (Trellis's kind="error"), as the warning one: the
+     error_bg_color (red_3, red_4 dark) at 30% over the window, the text
+     error_color. An error pill (badge-kind="error") is the fill with
+     error_fg_color, white. */
+  {
+    NSColor *error = GnomeThemeColorFromHex (dark ? @"#c01c28" : @"#e01b24");
+
+    [colors setColor: [window blendedColorWithFraction: 0.3 ofColor: error]
+              forKey: @"errorBackgroundColor"];
+    [colors setColor: GnomeThemeStandaloneAccent (error, dark) forKey: @"errorTextColor"];
+    [colors setColor: error forKey: @"errorFillColor"];
+  }
+  /* card kind= (Trellis 856b189), an in-content callout. libadwaita has
+     no tinted card; each kind takes its colour (accent_bg, success_bg,
+     warning_bg, error_bg): at 30% over the window in dark, as a banner,
+     but only 12% over the card in light, where dim text (a flat colour,
+     dimTextColor) needs the lighter fill to keep 3:1. */
+  {
+    NSString *kinds[4][3] = {
+      { @"calloutInfoColor", nil, nil },
+      { @"calloutSuccessColor", @"#2ec27e", @"#26a269" },
+      { @"calloutWarningColor", @"#e5a50a", @"#cd9309" },
+      { @"calloutErrorColor", @"#e01b24", @"#c01c28" } };
+    int i;
+
+    for (i = 0; i < 4; i++)
+      {
+        NSColor *tint = (kinds[i][1] == nil) ? accent
+          : GnomeThemeColorFromHex (dark ? kinds[i][2] : kinds[i][1]);
+
+        [colors setColor: (dark ? [window blendedColorWithFraction: 0.3 ofColor: tint]
+                           : [card blendedColorWithFraction: 0.12 ofColor: tint])
+                  forKey: kinds[i][0]];
+      }
+  }
+  /* libadwaita's selected list row (row:selected): accent_bg_color at 25%
+     over the card; the title and subtitle keep their colours. */
+  {
+    NSColor *selected = [card blendedColorWithFraction: 0.25 ofColor: accent];
+
+    [colors setColor: selected forKey: @"listRowSelectedColor"];
+    /* Its dim text (the subtitle): libadwaita's dim opacity over the
+       selected fill, not over the window as dimTextColor. */
+    [colors setColor: [selected blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
+              forKey: @"listRowSelectedDimTextColor"];
+  }
+  /* A marked range in a Trellis text area (--tr-mark: an agent's edit, a
+     search match): the accent over the view, lighter than a selection
+     (50% in the light style) so the two stay apart; the text keeps its
+     colour. libadwaita has no mark colour of its own. */
+  [colors setColor: [[colors colorWithKey: @"textBackgroundColor"]
+                      blendedColorWithFraction: (dark ? 0.35 : 0.22) ofColor: accent]
+            forKey: @"markBackgroundColor"];
+  [colors setColor: [window blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
+            forKey: @"dimTextColor"];
+}
+
 @implementation GnomeThemePalette
 
 + (NSColorList *) colorListForSettings: (GnomeThemeSettings *)settings
@@ -449,6 +587,7 @@ GnomeThemeApplyAccent(NSColorList *colors, NSString *name, BOOL dark)
   GnomeThemeAddWidgetColors (colors,
                              GnomeThemeColorFromHex (dark ? @"#ffffff" : @"#323237"),
                              highContrast);
+  GnomeThemeAddRolePackColors (colors, dark, highContrast);
   GnomeThemeAddLookupColors (colors);
 
   return colors;

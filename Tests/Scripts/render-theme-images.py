@@ -25,6 +25,24 @@ ICONS = {
     "NSAscendingSortIndicator": "pan-up-symbolic",
     "NSDescendingSortIndicator": "pan-down-symbolic",
     "GnomeThemeBranch-symbolic": "pan-end-symbolic",
+    # Under their own names, for Trellis's icon="attach" and
+    # icon="sidebar-show" (TRIcon looks the GNOME name up first).
+    "mail-attachment-symbolic": "mail-attachment-symbolic",
+    "sidebar-show-symbolic": "sidebar-show-symbolic",
+    # A rich text area's format bar (Mail's composer).
+    "format-text-bold-symbolic": "format-text-bold-symbolic",
+    "format-text-italic-symbolic": "format-text-italic-symbolic",
+    "format-text-underline-symbolic": "format-text-underline-symbolic",
+    "format-text-strikethrough-symbolic": "format-text-strikethrough-symbolic",
+    "view-list-bullet-symbolic": "view-list-bullet-symbolic",
+    "view-list-ordered-symbolic": "view-list-ordered-symbolic",
+    # adwaita-icon-theme's insert-link-symbolic isn't a chain (it's a
+    # line with an arrow under it, easily read as strikethrough), so the
+    # link button uses GNOME's icon-development-kit chain-link instead, as
+    # GNOME apps that need one bundle it (CC0; Tests/Scripts/icons).
+    "insert-link-symbolic": "./icons/chain-link-symbolic.svg",
+    "format-indent-more-symbolic": "format-indent-more-symbolic",
+    "format-indent-less-symbolic": "format-indent-less-symbolic",
 }
 
 
@@ -52,7 +70,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for image, icon in ICONS.items():
-            svg = find_svg(args.icons, icon)
+            if icon.startswith("./"):
+                svg = Path(__file__).resolve().parent / icon
+            else:
+                svg = find_svg(args.icons, icon)
             pages = []
             for size, dpi in ((16, 72), (32, 144)):
                 png = tmp / f"{image}-{size}.png"

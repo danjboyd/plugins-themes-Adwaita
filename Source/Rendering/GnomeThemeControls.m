@@ -30,6 +30,12 @@
 #import <objc/runtime.h>
 #import <math.h>
 
+/* Implemented below: an entry's libadwaita style ("invalid"). */
+@interface NSTextField (GnomeThemeStyle)
+- (void) setGSThemeStyle: (NSString *)style;
+- (NSString *) GSThemeStyle;
+@end
+
 /* GSToolbarButton, private to libs-gui. */
 @protocol GnomeThemeToolbarButton
 - (NSToolbarItem *) toolbarItem;
@@ -683,6 +689,19 @@ GnomeThemeDrawEntryChrome(GnomeTheme *theme,
         {
           fillColor = background;
         }
+    }
+
+  /* An invalid entry (entry.error): the focus ring in the destructive
+     colour, and a 1pt outline of it when not focused, as the field can't
+     take libadwaita's red text without changing the app's colour. */
+  if (enabled && [view isKindOfClass: [NSTextField class]]
+    && [[(NSTextField *)view GSThemeStyle] isEqualToString: @"invalid"])
+    {
+      NSColor *window = GnomeThemeColor (theme, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+      NSColor *error = GnomeThemeColor (theme, @"GnomeThemeDestructiveTextColor", [NSColor redColor]);
+
+      borderColor = focused ? GnomeThemeBlend (error, window, 0.28) : GnomeThemeBlend (error, window, 0.4);
+      borderWidth = focused ? 2.0 : 1.0;
     }
 
   GnomeThemeFillAndStrokeRoundedRect (borderRect,
@@ -1903,7 +1922,12 @@ static char GnomeThemeButtonStyleKey;
 
 - (void) setGSThemeStyle: (NSString *)style
 {
-  if ([style isEqualToString: @"accent"] == NO)
+  /* libadwaita's button styles: "accent" (.suggested-action),
+     "destructive" (.destructive-action), "flat" (.flat), "pill" (.pill)
+     and "accent-pill" (.pill.suggested-action: a filter chip that's on).
+     Trellis's role packs set them for button kinds. */
+  if ([[NSSet setWithObjects: @"accent", @"destructive", @"flat", @"pill", @"accent-pill", nil]
+        containsObject: style] == NO)
     {
       style = nil;
     }
@@ -1933,6 +1957,30 @@ static char GnomeThemeButtonStyleKey;
 
 @end
 
+/* A text field's style: "invalid" (libadwaita's entry.error), which
+   Trellis sets on the field of an entry-row whose value is invalid, and
+   clears with nil or @"". Kept with the field. */
+static char GnomeThemeFieldStyleKey;
+
+@implementation NSTextField (GnomeThemeStyle)
+
+- (void) setGSThemeStyle: (NSString *)style
+{
+  if ([style isEqualToString: @"invalid"] == NO)
+    {
+      style = nil;
+    }
+  objc_setAssociatedObject (self, &GnomeThemeFieldStyleKey, style, OBJC_ASSOCIATION_COPY_NONATOMIC);
+  [self setNeedsDisplay: YES];
+}
+
+- (NSString *) GSThemeStyle
+{
+  return objc_getAssociatedObject (self, &GnomeThemeFieldStyleKey);
+}
+
+@end
+
 /* Apple's -[NSButton hasDestructiveAction] (macOS 11), which libs-gui
    doesn't have yet (Docs/design/destructive-button-api.md): asked of the
    cell, then of its button, only where it answers, so the theme builds and
@@ -1941,9 +1989,16 @@ static char GnomeThemeButtonStyleKey;
 - (BOOL) hasDestructiveAction;
 @end
 
+BOOL GnomeThemeViewIsInHeaderBarToolbar(NSView *controlView);
+
 static BOOL
 GnomeThemeButtonCellIsDestructive(NSCell *cell, NSView *view)
 {
+  if ([cell isKindOfClass: [NSButtonCell class]]
+    && [[(NSButtonCell *)cell GSThemeStyle] isEqualToString: @"destructive"])
+    {
+      return YES;
+    }
   if ([cell respondsToSelector: @selector(hasDestructiveAction)])
     {
       return [(id)cell hasDestructiveAction];
@@ -1966,11 +2021,22 @@ GnomeThemeViewIsInAlert(NSView *view)
   return alertPanel != Nil && [[view window] isKindOfClass: alertPanel];
 }
 
+/* Drawn in the accent colour: "accent", and "accent-pill" (a filter
+   chip that's on). */
 BOOL
 GnomeThemeButtonCellHasAccentStyle(NSCell *cell)
 {
-  return [cell isKindOfClass: [NSButtonCell class]]
-    && [[(NSButtonCell *)cell GSThemeStyle] isEqualToString: @"accent"];
+  NSString *style = [cell isKindOfClass: [NSButtonCell class]]
+    ? [(NSButtonCell *)cell GSThemeStyle] : nil;
+
+  return [style isEqualToString: @"accent"] || [style isEqualToString: @"accent-pill"];
+}
+
+/* Round-ended and pill-sized: "pill" and "accent-pill". */
+static BOOL
+GnomeThemeButtonStyleIsPill(NSString *style)
+{
+  return [style isEqualToString: @"pill"] || [style isEqualToString: @"accent-pill"];
 }
 
 static BOOL
@@ -1983,7 +2049,10 @@ GnomeThemeViewHasAccentButton(NSView *view)
     {
       return NO;
     }
-  if ([view isKindOfClass: [NSButton class]] && GnomeThemeButtonCellHasAccentStyle ([(NSButton *)view cell]))
+  /* The window's suggested action; a filter chip that's on (an accent
+     pill) isn't one, so the default button keeps its look. */
+  if ([view isKindOfClass: [NSButton class]] && [[(NSButton *)view cell] isKindOfClass: [NSButtonCell class]]
+      && [[(NSButtonCell *)[(NSButton *)view cell] GSThemeStyle] isEqualToString: @"accent"])
     {
       return YES;
     }
@@ -2185,6 +2254,19 @@ GnomeThemeDrawTabLabel(NSString *label,
   NSRect buttonRect = NSInsetRect (frame, 0.5, 0.5);
   CGFloat radius = MIN (10.0, floor (buttonRect.size.height / 2.0));
   NSString *keyEquivalent = nil;
+  NSString *themeStyle = [cell isKindOfClass: [NSButtonCell class]]
+    ? [(NSButtonCell *)cell GSThemeStyle] : nil;
+
+  /* libadwaita's .pill: fully round ends. */
+  if (GnomeThemeButtonStyleIsPill (themeStyle))
+    {
+      radius = floor (buttonRect.size.height / 2.0);
+    }
+  /* libadwaita's .flat: drawn as the recessed (toolbar) style below. */
+  if (popupButton == NO && [themeStyle isEqualToString: @"flat"])
+    {
+      style = NSRecessedBezelStyle;
+    }
 
   if ([cell respondsToSelector: @selector(keyEquivalent)])
     {
@@ -2210,6 +2292,17 @@ GnomeThemeDrawTabLabel(NSString *label,
         {
           style = NSRoundedBezelStyle;
         }
+    }
+
+  /* libadwaita's header bar buttons are flat unless they're a suggested
+     or destructive action: a plain push button in a toolbar shown in the
+     header bar (an app's view item, a Trellis window-header button) is
+     drawn as the flat style below. */
+  if (popupButton == NO && isDefaultButton == NO && themeStyle == nil
+    && GnomeThemeButtonCellIsDestructive (cell, view) == NO
+    && GnomeThemeViewIsInHeaderBarToolbar (view))
+    {
+      style = NSRecessedBezelStyle;
     }
 
   /* A borderless pop-up button (a table's pop-up cells, mostly) is
@@ -3151,7 +3244,10 @@ GnomeThemeDrawScrollViewFrame(GnomeTheme *theme, NSScrollView *scrollView)
    between the content and the scrollers (see -drawBorderType:frame:view:):
    the space GNUstep leaves for them is filled with the table's background,
    so the list reads as one plain area. Other scroll views with a border
-   get libadwaita's frame; without one, GNUstep's drawing (none). */
+   get libadwaita's frame. Without one, nothing: GNUstep's drawing would
+   add its inner border, a 1px controlDarkShadowColor line beside the
+   vertical scroller (and above the horizontal one), which libadwaita's
+   scrolled windows don't have. */
 - (void) drawScrollViewRect: (NSRect)rect
                      inView: (NSView *)view
 {
@@ -3169,6 +3265,10 @@ GnomeThemeDrawScrollViewFrame(GnomeTheme *theme, NSScrollView *scrollView)
       else if (GnomeThemeScrollViewHasFrame ((NSScrollView *)view))
         {
           GnomeThemeDrawScrollViewFrame (self, (NSScrollView *)view);
+          return;
+        }
+      else if ([(NSScrollView *)view borderType] == NSNoBorder)
+        {
           return;
         }
     }
@@ -5936,11 +6036,37 @@ GnomeThemeIsDropDownComboBox(id view)
       size.width = MAX (size.width, ceil (labelSize.width + bezel + insets + slack));
       size.height = MAX (size.height, ceil (labelSize.height + verticalPadding));
 
-      if ([cell isBordered] || [cell isBezeled])
+      if (GnomeThemeButtonStyleIsPill ([cell GSThemeStyle]))
+        {
+          /* A pill (a suggestion chip in a pane): 30pt tall, 14pt either
+             side of its label, as GNOME's compact pills. */
+          size.width = ceil (labelSize.width + 28.0 + slack);
+          size.height = 30.0;
+        }
+      else if ([[cell GSThemeStyle] isEqualToString: @"flat"])
+        {
+          /* libadwaita's flat button: 10pt either side, no dialog-button
+             minimum width, so a few sit close together (Cc, Bcc). */
+          size.width = ceil (labelSize.width + 20.0 + slack);
+          size.height = MAX (size.height, 34.0);
+        }
+      else if ([cell isBordered] || [cell isBezeled])
         {
           size.width = MAX (size.width, 86.0);
           size.height = MAX (size.height, 34.0);
         }
+    }
+  else if ([cell imagePosition] == NSImageOnly
+           || ([[cell title] length] == 0 && [cell imagePosition] != NSNoImage))
+    {
+      /* An icon-only button is libadwaita's .image-button: at least 24pt
+         plus 5pt either side, so a 16pt symbolic icon sits in a 34pt
+         square (a format bar's toggles, a header bar's icon buttons);
+         libs-gui's own size is wider than it is tall. */
+      NSSize imageSize = [[cell image] size];
+
+      size.width = MAX (34.0, ceil (imageSize.width + 18.0));
+      size.height = MAX (34.0, ceil (imageSize.height + 18.0));
     }
 
   return size;
@@ -6089,6 +6215,19 @@ GnomeThemeIsDropDownComboBox(id view)
       else if (GnomeThemeButtonCellHasAccentStyle (cell))
         {
           textColor = [[NSColor selectedControlTextColor] colorWithAlphaComponent: 0.5];
+        }
+      else if (enabled && [[cell attributedTitle] length] > 0)
+        {
+          /* A plain button whose app coloured its title (a toast's Undo in
+             the toast's text colour): keep that colour. */
+          NSColor *own = [[cell attributedTitle] attribute: NSForegroundColorAttributeName
+                                                   atIndex: 0
+                                            effectiveRange: NULL];
+
+          if (own != nil && [own isEqual: [NSColor controlTextColor]] == NO)
+            {
+              textColor = own;
+            }
         }
 
       if ([cell isHighlighted])
