@@ -56,8 +56,13 @@
 <kind element="entry-field" name="default">-tr-bordered: no; background-color: transparent</kind>
 <!-- <split kind="sidebar">: the whole side pane carries libadwaita's
      sidebar colour, as AdwNavigationSplitView's sidebar does; a
-     nav-sidebar in it is the same colour. -->
-<kind element="split-pane" name="sidebar">background-color: -tr-system(sidebarBackgroundColor, -tr-window-background)</kind>
+     nav-sidebar in it is the same colour. A kind here replaces the
+     fallback pack's, so it restates the pane's sizing: without a width,
+     collapse-below="auto" measured the pane at its current size and
+     folded it at any window width. AdwNavigationSplitView's sidebar is
+     a quarter of the window, clamped to 180-280px; 220px is that at a
+     900px window, and 180px its minimum. -->
+<kind element="split-pane" name="sidebar">background-color: -tr-system(sidebarBackgroundColor, -tr-window-background); width: 220px; min-width: 180px</kind>
 <kind element="entry-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
 <!-- An action row's keyboard focus (Trellis bd0a6da): the same ring as
      an entry row's, following the list's outer corners. -->
