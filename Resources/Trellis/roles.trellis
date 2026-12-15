@@ -61,6 +61,10 @@
 <kind element="toast-button" name="undo">-tr-bordered: no; color: -tr-system(toastTextColor, #ffffff)</kind>
 <!-- A search entry in the header bar: libadwaita sizes one to its content,
      about 200px, never down to its placeholder. -->
+<!-- A view switcher's items with an icon show the icon alone, the title as
+     its tooltip (Trellis cb99b6a4): libadwaita's linked image buttons, as a
+     header's Table | List. Items without an icon keep their titles. -->
+<kind element="view-switcher" name="default">-tr-item-display: icon</kind>
 <kind element="field" name="search">width: 200px</kind>
 <!-- A title field (a message's subject): bare title text on the row's
      hairline, no fill and no ring; only the placeholder is dim. -->
