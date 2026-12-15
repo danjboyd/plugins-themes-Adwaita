@@ -49,6 +49,8 @@ ICONS = {
     "view-list-symbolic": "view-list-symbolic",
     "image-x-generic-symbolic": "image-x-generic-symbolic",
     "open-menu-symbolic": "open-menu-symbolic",
+    # Trellis's icon="more": an icon-only menu button's ⋯ (an ask's More).
+    "view-more-symbolic": "view-more-symbolic",
     # Trellis's icon="filter" looks up funnel-symbolic. adwaita-icon-theme
     # has no filter icon; this is GNOME's icon-development-kit filter (three
     # narrowing lines, CC0; Tests/Scripts/icons).

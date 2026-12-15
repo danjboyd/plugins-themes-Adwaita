@@ -46,6 +46,7 @@ converted from its Xcursors (Tests/Scripts/import-adwaita-cursors.py):
   view-list-symbolic.tiff          view-list-symbolic
   image-x-generic-symbolic.tiff    image-x-generic-symbolic
   open-menu-symbolic.tiff          open-menu-symbolic
+  view-more-symbolic.tiff          view-more-symbolic
   GSFrameResizeNWSECursor.tiff    cursors/nwse-resize
   GSFrameResizeNESWCursor.tiff    cursors/nesw-resize
 
