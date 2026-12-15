@@ -823,7 +823,12 @@ static const CGFloat GnomeThemeToolTipRadius = 9.0;
     }
   else
     {
-      font = [cell font];
+      /* A pop-up button's title has a font of its own while it draws. */
+      font = [cell isKindOfClass: [NSPopUpButtonCell class]] ? GnomeThemePopUpTitleFont () : nil;
+      if (font == nil)
+        {
+          font = [cell font];
+        }
       if (font == nil)
         {
           font = [_settings menuFont];

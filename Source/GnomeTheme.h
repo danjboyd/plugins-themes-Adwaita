@@ -169,6 +169,8 @@ BOOL GnomeThemeViewUsesNibMetrics(NSView *view);
 /* The same for a cell, which may not know its control yet. */
 BOOL GnomeThemeCellUsesNibMetrics(NSCell *cell, NSView *controlView);
 NSView *GnomeThemeSetMetricsView(NSView *view);
+/* The font a pop-up button's title is drawn in, while it draws; else nil. */
+NSFont *GnomeThemePopUpTitleFont(void);
 
 @interface GnomeTheme : GSTheme
 {
