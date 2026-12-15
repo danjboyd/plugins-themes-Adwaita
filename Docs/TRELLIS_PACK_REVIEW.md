@@ -84,16 +84,53 @@ its Adwaita look needs to differ from the fallback.
   stronger separators; an orange accent recolours every accent fill and
   selection, with its text still readable.
 
+## Supported Trellis versions (alpha26)
+
+- **Minimum: Trellis 0.13.1.** The pack declares `roles-version="1"`,
+  which 0.13.0 introduced, and its foldable row lists use 0.13.1's
+  `folded=` and `foldable=`. Older Trellis has no role packs and uses
+  none of this file.
+- **Tested:** Trellis 0.13.3, the latest tag, and the
+  draft/0.13-agent-screens head (c3424a76), both built on
+  /usr/GNUstep. On 0.13.3 the gallery renders with no load errors and
+  no crashes, light and dark. Its one lint error (the stress screen's
+  banner text clipped at 480px) is the same under the plain GNUstep
+  theme and gone on the draft head.
+- **Needs the draft 0.13 line (untagged):** these parts of the pack do
+  nothing on 0.13.3, and the role falls back to the plain look:
+  - `inherit-roles=` (dd4633b), which 0.13.3 ignores; the four roles
+    it names use the fallback templates either way;
+  - view switchers in a window header (c3424a76): the pack's
+    `header-order` puts them at the start, and a second one marked
+    `slot="end"` with the end buttons.
+- **Hover and pressed states** of sidebar and list rows come from
+  Trellis's own defaults (0.14 line), not the pack.
+
+## Known limits of stock GNUstep and the X11 backend
+
+- **Header bar:** without the libs-gui and libs-back patches in
+  `Docs/upstream-patches/` (see the README's *Status and requirements*),
+  the header bar is off unless turned on by hand. A `<window-header>`
+  always goes in the bar when the bar is on.
+- **Sheets:** libs-gui 0.32 and the csd builds show a sheet as its own
+  window. The theme dims the window behind it, with no slide or shadow.
+  The slide and shadow need a libs-gui with attached sheets.
+- **Text:** colour emoji draw as "?" (the X11 backend doesn't draw
+  colour bitmap fonts), and Arabic letters aren't joined (libs-gui does
+  no shaping). Trellis lists both in `docs/known-issues.md`.
+
 ## Known gaps
 
 - **Small text and text scaling:** captions, subtitles and meta use a
   fixed 12px (`--tr-small-font-size`), so at 125% only body text grows.
-  Trellis doesn't evaluate `calc()` with a multiplier for font sizes yet;
-  asked for a scale-aware small size.
-- **Not on the contact sheet:** form actions (placed in the header bar,
-  which `trellis-render` doesn't capture), dialogs and toasts, hover,
-  pressed and keyboard focus. Check these in Trellis's Pack Gallery app
-  (`TrellisPreview --gallery`).
-- **Trellis items:** a slider in a list row's end slot gets almost no
-  width; right-to-left and other non-Latin text renders as "?" in the
-  headless renderer (missing fonts there, not the pack).
+  Trellis's draft line has `calc()` in `font-size` (90ca5955). The pack
+  will use it once it's in a tag.
+- **Not on the contact sheet:** form actions and the window header
+  (placed in the header bar, which `trellis-render` doesn't capture),
+  dialogs and toasts, hover, pressed and keyboard focus. Check these in
+  Trellis's Pack Gallery app (`TrellisPreview --gallery`) or a real
+  window.
+- **Header search:** a `<field kind="search">` sits in the bar as a full
+  entry and can push end buttons into the » overflow on a narrow
+  window. Use a search icon button until Trellis has a pack switch for
+  it (asked for: `header-search="button"`).

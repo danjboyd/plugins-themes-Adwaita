@@ -64,7 +64,8 @@
 {
 @public
   NSWindow *_parent; /* not retained: the overlay is its subview */
-  NSWindow *_panel;  /* not retained: taken out before the panel goes */
+  NSWindow *_panel;  /* retained until the dialog ends or either window
+			closes: Trellis owns it and may let it go first */
   NSColor *_panelBackground; /* the panel's own, put back at the end */
 }
 @end
@@ -285,6 +286,7 @@ GnomeThemeDialogShadowLayer (NSRect rect, CGFloat radius, CGFloat y,
 
 - (void) dealloc
 {
+  RELEASE (_panel);
   RELEASE (_panelBackground);
   [super dealloc];
 }
@@ -296,7 +298,7 @@ GnomeThemeDialogShadowLayer (NSRect rect, CGFloat radius, CGFloat y,
   if (self != nil)
     {
       _parent = parent;
-      _panel = panel;
+      _panel = RETAIN (panel);
       [self setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     }
   return self;
@@ -427,7 +429,18 @@ GnomeThemeDialogPanelGiveBack (GnomeThemeDialogOverlay *overlay)
       [overlay->_panel setBackgroundColor: overlay->_panelBackground];
     }
   DESTROY (overlay->_panelBackground);
-  overlay->_panel = nil;
+  DESTROY (overlay->_panel);
+}
+
+/* The dialog is over: its panel's background back, the dim gone. */
+static void
+GnomeThemeDialogOverlayRemove (GnomeThemeDialogOverlay *overlay)
+{
+  NSView *frameView = [overlay superview];
+
+  GnomeThemeDialogPanelGiveBack (overlay);
+  [overlay removeFromSuperview];
+  [frameView setNeedsDisplay: YES];
 }
 
 static GnomeThemeDialogOverlay *
@@ -452,15 +465,24 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
 - (void) trellisDialogWillShow: (NSNotification *)notification
 {
   NSWindow *parent = [notification object];
-  NSWindow *panel = [[notification userInfo]
-		      objectForKey: GnomeThemeTrellisDialogPanelKey];
-  NSView *frameView = [[parent contentView] superview];
+  NSWindow *panel;
+  NSView *frameView;
   GnomeThemeDialogOverlay *overlay;
 
-  if ([parent isKindOfClass: [NSWindow class]] == NO || frameView == nil)
+  /* Only a window (Trellis posts the dialog's window): anything else
+     posted under the name is left alone, before it gets any message. */
+  if ([parent isKindOfClass: [NSWindow class]] == NO)
     {
       return;
     }
+  frameView = [[parent contentView] superview];
+  if (frameView == nil)
+    {
+      return;
+    }
+  panel = [[notification userInfo] isKindOfClass: [NSDictionary class]]
+    ? [[notification userInfo] objectForKey: GnomeThemeTrellisDialogPanelKey]
+    : nil;
   if ([panel isKindOfClass: [NSWindow class]] == NO)
     {
       panel = nil;
@@ -471,7 +493,7 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
       if (overlay->_panel != panel)
 	{
 	  GnomeThemeDialogPanelGiveBack (overlay);
-	  overlay->_panel = panel;
+	  overlay->_panel = RETAIN (panel);
 	}
     }
   else
@@ -498,9 +520,33 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
   overlay = GnomeThemeDialogOverlayOf (parent);
   if (overlay != nil)
     {
-      GnomeThemeDialogPanelGiveBack (overlay);
-      [overlay removeFromSuperview];
-      [[[parent contentView] superview] setNeedsDisplay: YES];
+      GnomeThemeDialogOverlayRemove (overlay);
+    }
+}
+
+/* A dialog that goes without Trellis's DidEnd: its panel closed directly,
+   or its window closed under it. Either way the dim and the panel's
+   background come back off. */
+- (void) windowWillClose: (NSNotification *)notification
+{
+  NSWindow *closing = [notification object];
+  NSEnumerator *e;
+  NSWindow *window;
+
+  if ([closing isKindOfClass: [NSWindow class]] == NO)
+    {
+      return;
+    }
+  e = [[NSApp windows] objectEnumerator];
+  while ((window = [e nextObject]) != nil)
+    {
+      GnomeThemeDialogOverlay *overlay = GnomeThemeDialogOverlayOf (window);
+
+      if (overlay != nil
+	  && (window == closing || overlay->_panel == closing))
+	{
+	  GnomeThemeDialogOverlayRemove (overlay);
+	}
     }
 }
 
@@ -524,9 +570,14 @@ GnomeThemeSheetOverlayOf (NSWindow *parent)
 - (void) willBeginSheet: (NSNotification *)notification
 {
   NSWindow *parent = [notification object];
-  NSView *frameView = [[parent contentView] superview];
+  NSView *frameView;
   GnomeThemeSheetOverlay *overlay;
 
+  if ([parent isKindOfClass: [NSWindow class]] == NO)
+    {
+      return;
+    }
+  frameView = [[parent contentView] superview];
   if (frameView == nil || GnomeThemeSheetOverlayOf (parent) != nil)
     {
       return;
@@ -543,8 +594,13 @@ GnomeThemeSheetOverlayOf (NSWindow *parent)
 - (void) didEndSheet: (NSNotification *)notification
 {
   NSWindow *parent = [notification object];
-  GnomeThemeSheetOverlay *overlay = GnomeThemeSheetOverlayOf (parent);
+  GnomeThemeSheetOverlay *overlay;
 
+  if ([parent isKindOfClass: [NSWindow class]] == NO)
+    {
+      return;
+    }
+  overlay = GnomeThemeSheetOverlayOf (parent);
   if (overlay != nil)
     {
       [overlay removeFromSuperview];
@@ -600,6 +656,10 @@ GnomeThemeSheetsStart (void)
 	     selector: @selector(trellisDialogDidEnd:)
 		 name: GnomeThemeTrellisDialogDidEnd
 	       object: nil];
+  [center addObserver: observer
+	     selector: @selector(windowWillClose:)
+		 name: NSWindowWillCloseNotification
+	       object: nil];
 }
 
 void
@@ -629,9 +689,7 @@ GnomeThemeSheetsStop (void)
 	}
       if (dim != nil)
 	{
-	  GnomeThemeDialogPanelGiveBack (dim);
-	  [dim removeFromSuperview];
-	  [[[window contentView] superview] setNeedsDisplay: YES];
+	  GnomeThemeDialogOverlayRemove (dim);
 	}
     }
 }
