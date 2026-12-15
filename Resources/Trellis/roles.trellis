@@ -16,6 +16,7 @@
 <components roles-version="1"
             inherit-roles="avatar, avatar-group, disclosure, person"
             header-order="close, secondary, flat, view-switcher, flexible-space, search, end, undo, destructive, primary"
+            header-search="button"
             dialog-order="close, secondary, flat, undo, destructive, primary"
             toast-placement="bottom"
             form-actions-placement="header"
@@ -24,7 +25,11 @@
      the buttons there, as a linked pair in an AdwHeaderBar's start box. A
      switcher marked slot="end" joins the end group in markup order (the new
      AIManager app's Table | List before its Filters and search buttons).
-     The title and subtitle stay centred between the two groups. -->
+     The title and subtitle stay centred between the two groups.
+     header-search="button" (Trellis 467598f8): a <field kind="search"> in
+     the header is a search button where it's written, and the field opens
+     under it (GNOME's search toggle), so it doesn't push the title aside
+     or the end buttons into overflow. -->
 <!-- entry-row-meta="auto" (Trellis ad86fed): one help line in a group
      goes under the boxed list, as libadwaita's group description; with
      several, each stays under its own row so it's clear which field it

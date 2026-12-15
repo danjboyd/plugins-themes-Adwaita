@@ -43,6 +43,16 @@ ICONS = {
     "insert-link-symbolic": "./icons/chain-link-symbolic.svg",
     "format-indent-more-symbolic": "format-indent-more-symbolic",
     "format-indent-less-symbolic": "format-indent-less-symbolic",
+    # A header bar's view and table buttons (the new AIManager app's All
+    # projects: Table | List, the table's look, the main menu).
+    "view-grid-symbolic": "view-grid-symbolic",
+    "view-list-symbolic": "view-list-symbolic",
+    "image-x-generic-symbolic": "image-x-generic-symbolic",
+    "open-menu-symbolic": "open-menu-symbolic",
+    # Trellis's icon="filter" looks up funnel-symbolic. adwaita-icon-theme
+    # has no filter icon; this is GNOME's icon-development-kit filter (three
+    # narrowing lines, CC0; Tests/Scripts/icons).
+    "funnel-symbolic": "./icons/filter-symbolic.svg",
 }
 
 

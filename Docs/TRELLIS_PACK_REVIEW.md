@@ -103,6 +103,12 @@ its Adwaita look needs to differ from the fallback.
   - view switchers in a window header (c3424a76): the pack's
     `header-order` puts them at the start, and a second one marked
     `slot="end"` with the end buttons.
+  - `header-search="button"` (467598f8): a header's search field shows
+    as a search button where it's written and opens under it, so the
+    title stays centred. Older Trellis ignores it, and the field sits in
+    the bar.
+  - the icon names grid, list, filter, image and open-menu (fc29d95a),
+    which the theme ships as GNOME images.
 - **Hover and pressed states** of sidebar and list rows come from
   Trellis's own defaults (0.14 line), not the pack.
 
@@ -130,7 +136,3 @@ its Adwaita look needs to differ from the fallback.
   dialogs and toasts, hover, pressed and keyboard focus. Check these in
   Trellis's Pack Gallery app (`TrellisPreview --gallery`) or a real
   window.
-- **Header search:** a `<field kind="search">` sits in the bar as a full
-  entry and can push end buttons into the » overflow on a narrow
-  window. Use a search icon button until Trellis has a pack switch for
-  it (asked for: `header-search="button"`).
