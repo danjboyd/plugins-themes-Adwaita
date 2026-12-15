@@ -5431,6 +5431,7 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
   NSMenuItem *item = [cell menuItem];
   NSImage *arrowImage = [cell _currentArrowImage];
   BOOL hidesImage;
+  BOOL iconMenu;
   NSRect contentFrame = cellFrame;
   NSFont *popupFont = GnomeThemeEmphasizedFont ([cell font], (NSCell *)self, controlView);
   NSRect chevronFrame;
@@ -5455,6 +5456,25 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
      chevron. The chevron keeps its place, drawn below in the frame it has
      always had. */
   contentFrame.size.width = MAX (0.0, NSMinX (GnomeThemeComboBoxButtonRect (chevronFrame)) - NSMinX (contentFrame));
+  /* An icon-only pop-up that asked for no arrow (an image and no title:
+     libs-gui's pop-up cell reports NSImageRight whatever it was set to) is
+     GNOME's icon-only menu button (open-menu-symbolic, view-more-symbolic): no chevron, and the
+     icon has the whole button, so it sits in the middle. An icon button's
+     34pt left no room for it beside the chevron. A pop-up with a title
+     keeps its chevron whatever it asked for, as before. */
+  iconMenu = originalArrowPosition == NSPopUpNoArrow
+    && item != nil && [item image] != nil && hidesImage == NO
+    && ([cell imagePosition] == NSImageOnly || [[item title] length] == 0);
+  if (iconMenu)
+    {
+      /* libs-gui puts a pop-up's image 4pt in from the right of the frame
+         it is given (-[NSMenuItemCell imageRectForBounds:]): end the frame
+         there for the image to be in the middle. */
+      CGFloat imageWidth = [[item image] size].width;
+
+      contentFrame = cellFrame;
+      contentFrame.size.width = MAX (0.0, floor (NSMidX (cellFrame) + imageWidth / 2.0 + 4.0) - NSMinX (cellFrame));
+    }
 
   /* The title's state is put back as it was, not to NO and nil: a pop-up
      drawn while another's title draws (a cell drawing a cell) leaves the
@@ -5472,9 +5492,12 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
           GnomeThemeCurrentPopUpTitleFont = previousFont;
           GnomeThemeDrawingPopUpTitle = wasDrawingTitle;
         }
-      [GnomeThemeActiveTheme () drawPopUpButtonCellInteriorWithFrame: chevronFrame
-                                                             withCell: cell
-                                                               inView: controlView];
+      if (iconMenu == NO)
+        {
+          [GnomeThemeActiveTheme () drawPopUpButtonCellInteriorWithFrame: chevronFrame
+                                                                 withCell: cell
+                                                                   inView: controlView];
+        }
     }
   NS_HANDLER
     {

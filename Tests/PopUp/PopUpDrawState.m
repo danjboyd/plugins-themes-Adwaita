@@ -20,7 +20,8 @@
 
 /* The theme's pop-up title state across a nested draw, a draw that raises,
    and a choice from the open menu.
-   Usage: nest   (prints PASS/FAIL lines; exit 1 on any FAIL) */
+   and an icon-only pull-down that asked for no arrow.
+   Usage: PopUpDrawState   (prints PASS/FAIL lines; exit 1 on any FAIL) */
 #import <AppKit/AppKit.h>
 #import <GNUstepGUI/GSTheme.h>
 #include <dlfcn.h>
@@ -161,6 +162,37 @@ int main(int argc, char **argv)
   Check ([p indexOfSelectedItem] == 2, "choosing Third from the open menu selects it");
   Check (t->fired == 1, "the choice sends the action once");
   Check ([[p titleOfSelectedItem] isEqualToString: @"Third"], "the button's title is Third");
+
+  /* 4. An icon-only pull-down that asked for no arrow (Trellis's
+     <button kind="menu" icon="more">): no chevron, the icon in the middle. */
+  {
+    NSPopUpButton *m = [[NSPopUpButton alloc] initWithFrame: NSMakeRect (240, 150, 34, 34) pullsDown: YES];
+    NSBitmapImageRep *r;
+    NSInteger x, y, minX = 99, maxX = -1, minY = 99, maxY = -1;
+
+    [m addItemsWithTitles: [NSArray arrayWithObjects: @"", @"Not worth my attention", nil]];
+    [[m itemAtIndex: 0] setImage: [NSImage imageNamed: @"common_Close"]];
+    [[m cell] setImagePosition: NSImageOnly];
+    [[m cell] setArrowPosition: NSPopUpNoArrow];
+    [m setBordered: NO];
+    [[w contentView] addSubview: m];
+    [m display];
+    [m lockFocus];
+    r = [[NSBitmapImageRep alloc] initWithFocusedViewRect: [m bounds]];
+    [m unlockFocus];
+    for (y = 0; y < [r pixelsHigh]; y++)
+      for (x = 0; x < [r pixelsWide]; x++)
+        if ([[[r colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedWhiteColorSpace] whiteComponent] < 0.5)
+          {
+            minX = MIN (minX, x); maxX = MAX (maxX, x);
+            minY = MIN (minY, y); maxY = MAX (maxY, y);
+          }
+    fprintf (stderr, "icon menu: dark pixels %ld..%ld x %ld..%ld of %ld x %ld\n",
+             (long)minX, (long)maxX, (long)minY, (long)maxY, (long)[r pixelsWide], (long)[r pixelsHigh]);
+    Check (maxX >= 0, "an icon-only menu button draws its icon");
+    Check (maxX >= 0 && labs ((minX + maxX) - ([r pixelsWide] - 1)) <= 2,
+           "an icon-only menu button's icon is centred, with no chevron beside it");
+  }
 
   fprintf (stderr, "%s\n", failures ? "RESULT FAIL" : "RESULT PASS");
   [pool release];

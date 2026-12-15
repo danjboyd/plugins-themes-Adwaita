@@ -34,7 +34,8 @@
 #    title, enabled state, font, item image) draws it once, then not again.
 #  - Tests/PopUp/PopUpDrawState.m: the theme's title state survives a pop-up
 #    drawn inside another's draw and a draw that raises, and a choice from
-#    the open menu selects the item and sends the action once.
+#    the open menu selects the item and sends the action once; an icon-only
+#    pull-down that asked for no arrow draws no chevron, its icon centred.
 # Needs Xvfb (xvfb-run), openbox and dbus-run-session. Not covered: mouse
 # clicks, pop-up cells in tables, right-to-left, Wayland, Windows.
 set -u
