@@ -25,7 +25,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-static NSString *GnomeThemeDefaultInterfaceFontName = @"Cantarell";
+/* GNOME 48's interface font (libadwaita 1.6+); Cantarell, its font
+   before, comes first among the fallbacks. */
+static NSString *GnomeThemeDefaultInterfaceFontName = @"Adwaita Sans";
 static NSString *GnomeThemeDefaultMonospaceFontName = @"Monospace";
 static CGFloat GnomeThemeDefaultInterfaceFontSize = 11.0;
 static CGFloat GnomeThemeDefaultMonospaceFontSize = 11.0;
@@ -703,6 +705,7 @@ GnomeThemeResolveFont(NSString *preferredName,
       return _interfaceFont;
     }
   fallbacks = [NSArray arrayWithObjects:
+    @"Adwaita Sans",
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
@@ -754,6 +757,7 @@ GnomeThemeResolveFont(NSString *preferredName,
       return _menuFont;
     }
   fallbacks = [NSArray arrayWithObjects:
+    @"Adwaita Sans",
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
@@ -776,6 +780,7 @@ GnomeThemeResolveFont(NSString *preferredName,
       return _menuBarFont;
     }
   fallbacks = [NSArray arrayWithObjects:
+    @"Adwaita Sans",
     @"Cantarell",
     @"Noto Sans",
     @"DejaVu Sans",
@@ -798,6 +803,7 @@ GnomeThemeResolveFont(NSString *preferredName,
       return _fixedPitchFont;
     }
   fallbacks = [NSArray arrayWithObjects:
+    @"Adwaita Mono",
     @"Cantarell Mono",
     @"Noto Sans Mono",
     @"DejaVu Sans Mono",

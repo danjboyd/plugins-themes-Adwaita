@@ -36,15 +36,23 @@
 @end
 
 static BOOL QuirkProbeLiveSettingsHeard = NO;
+/* NSSystemColorsDidChangeNotifications seen (Trellis and apps restyle on
+   it when GNOME flips light and dark). */
+static int QuirkProbeSystemColorsChanges = 0;
 
 @interface QuirkProbeLiveSettingsListener : NSObject
 + (void) heard: (NSNotification *)notification;
++ (void) systemColorsChanged: (NSNotification *)notification;
 @end
 
 @implementation QuirkProbeLiveSettingsListener
 + (void) heard: (NSNotification *)notification
 {
   QuirkProbeLiveSettingsHeard = YES;
+}
++ (void) systemColorsChanged: (NSNotification *)notification
+{
+  QuirkProbeSystemColorsChanges++;
 }
 @end
 
@@ -127,6 +135,7 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   CGFloat oldTextFont;
   NSButton *after;
   NSTimeInterval heard;
+  int colorsChanges;
   NSString *lightWindow, *darkWindow, *lightColor, *darkColor, *backColor, *backWindow;
   CGFloat lightFont, largeFont, backFont, oldButtonFont, newButtonFont;
   CGFloat expected = 11.0 * 96.0 / 72.0;
@@ -142,6 +151,11 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
     addObserver: [QuirkProbeLiveSettingsListener class]
        selector: @selector(heard:)
            name: @"GnomeThemeDesktopSettingsDidChangeNotification"
+         object: nil];
+  [[NSNotificationCenter defaultCenter]
+    addObserver: [QuirkProbeLiveSettingsListener class]
+       selector: @selector(systemColorsChanged:)
+           name: NSSystemColorsDidChangeNotification
          object: nil];
 
   window = [[NSWindow alloc] initWithContentRect: NSMakeRect (100, 100, 240, 120)
@@ -164,7 +178,9 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   /* Dark style and Large Text at 1.25, as GNOME Settings would set them. */
   changed = QuirkProbeKeyfileSetting (original, @"color-scheme", @"'prefer-dark'");
   changed = QuirkProbeKeyfileSetting (changed, @"text-scaling-factor", @"1.25");
+  QuirkProbeSystemColorsChanges = 0;
   heard = QuirkProbeWriteKeyfileAndWait (path, changed);
+  colorsChanges = QuirkProbeSystemColorsChanges;
   darkWindow = QuirkProbeSampleWindow (window, 200, 10);
   darkColor = QuirkProbeHex ([NSColor windowBackgroundColor]);
   largeFont = [[NSFont systemFontOfSize: 0] pointSize];
@@ -187,6 +203,11 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
     && fabs (lightFont - expected) < 0.01
     && fabs (largeFont - expected * 1.25) < 0.01
     && fabs (newButtonFont - expected * 1.25) < 0.01;
+  [self liveSettingsResult: (heard >= 0.0 && colorsChanges >= 1) ident: @"live-settings-system-colors-notification"
+        detail: [NSString stringWithFormat:
+         @"%d NSSystemColorsDidChangeNotification(s) on GNOME's flip to dark (want at least 1)",
+         colorsChanges]];
+
   [self liveSettingsResult: ok ident: @"live-settings-large-text"
         detail: [NSString stringWithFormat:
          @"system font %.3f -> %.3f (want %.3f); a button made after %.3f; made before: a button keeps %.3f, a text view's text %.3f",
@@ -377,10 +398,14 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
     }
   minimize = [frameView performSelector: @selector(buttonNamed:) withObject: @"minimize"];
   shownBefore = minimize != nil && [minimize isHidden] == NO;
+  /* Looked up again after each change: a layout without it drops the
+     button, and the old pointer would be freed. */
   heard = QuirkProbeWriteKeyfileAndWait (path, QuirkProbeKeyfileSetting (original, @"button-layout", @"'appmenu:close'"));
-  shownAfter = minimize != nil && [minimize isHidden] == NO;
+  minimize = [frameView performSelector: @selector(buttonNamed:) withObject: @"minimize"];
+  shownAfter = minimize != nil && [minimize isHidden] == NO && [minimize window] != nil;
   QuirkProbeWriteKeyfileAndWait (path, original);
-  shownBack = minimize != nil && [minimize isHidden] == NO;
+  minimize = [frameView performSelector: @selector(buttonNamed:) withObject: @"minimize"];
+  shownBack = minimize != nil && [minimize isHidden] == NO && [minimize window] != nil;
   [self liveSettingsResult: (heard >= 0.0 && shownBefore && shownAfter == NO && shownBack)
                      ident: @"live-settings-button-layout"
                     detail: [NSString stringWithFormat:

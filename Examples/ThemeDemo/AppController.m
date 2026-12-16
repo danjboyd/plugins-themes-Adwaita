@@ -249,6 +249,20 @@ ThemeDemoPrintLine(NSString *line)
     {
       return;
     }
+  /* -ThemeDemoInitialContentSize WxH: -setContentSize: before the
+     window is first shown, as an app sizing its window to its content
+     before ordering it in does. */
+  if ([[NSUserDefaults standardUserDefaults] stringForKey: @"ThemeDemoInitialContentSize"] != nil)
+    {
+      NSArray *wh = [[[NSUserDefaults standardUserDefaults] stringForKey: @"ThemeDemoInitialContentSize"]
+                      componentsSeparatedByString: @"x"];
+
+      if ([wh count] == 2)
+        {
+          [_window setContentSize: NSMakeSize ([[wh objectAtIndex: 0] doubleValue],
+                                               [[wh objectAtIndex: 1] doubleValue])];
+        }
+    }
   [_window makeKeyAndOrderFront: self];
   [_window makeFirstResponder: nil];
   [self applyLaunchOptions];
@@ -822,6 +836,14 @@ ThemeDemoPrintLine(NSString *line)
                                      NSHeight ([[window screen] frame]) - [[parts objectAtIndex: 2] doubleValue])];
             }
         }
+    }
+  else if ([command isEqualToString: @"content-size"] && [parts count] >= 3)
+    {
+      /* -setContentSize: on the open window, as an app sizing its window
+         to its content does (App Starter); the frame's shadow margin and
+         rounded corners should survive it. */
+      [_window setContentSize: NSMakeSize ([[parts objectAtIndex: 1] doubleValue],
+                                           [[parts objectAtIndex: 2] doubleValue])];
     }
   else if ([command isEqualToString: @"tooltip-hide"])
     {
