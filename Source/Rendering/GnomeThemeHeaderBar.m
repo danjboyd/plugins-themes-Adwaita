@@ -753,6 +753,25 @@ GnomeThemeIsCurrent (void)
     }
 }
 
+/* GSWindowDecorationView keeps its window without retaining it, and
+   NSWindow's -dealloc clears only NSView's own reference. This view can
+   outlive the window (anything may retain it), so drop the pointer here:
+   without a window the view has nothing to ask or resize. Put back in a
+   window, it has one again. Retaining the window instead would be a
+   cycle: the window owns this view. */
+- (void) viewWillMoveToWindow: (NSWindow *)newWindow
+{
+  [super viewWillMoveToWindow: newWindow];
+  if (newWindow == nil)
+    {
+      window = nil;
+    }
+  else if (window == nil)
+    {
+      window = newWindow;
+    }
+}
+
 - (void) dealloc
 {
   if (_titleFolder != nil)
