@@ -2628,6 +2628,50 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* -[NSWindow subtitle] (AppKit's, which the theme adds where libs-gui
+   hasn't it): a dimmer, smaller line under the title, the two centred
+   together, as AdwWindowTitle's subtitle; none when it's empty again. */
+- (void) checkHeaderBarSubtitle
+{
+  NSWindow *window;
+  QuirkProbeInk plain, both, cleared;
+  NSString *subtitle = nil;
+  NSString *detail;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-subtitle" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (60, 300, 500, 150) title: @"Probe Subtitle"];
+  if ([window respondsToSelector: @selector(setSubtitle:)] == NO)
+    {
+      [self fail: @"header-bar-subtitle" detail: @"NSWindow has no -setSubtitle:"];
+      return;
+    }
+  [window makeKeyAndOrderFront: nil];
+  plain = QuirkProbeHeaderTitleInk (window);
+  [window performSelector: @selector(setSubtitle:) withObject: @"Saved to Drafts"];
+  subtitle = AUTORELEASE ([[window performSelector: @selector(subtitle)] copy]);
+  both = QuirkProbeHeaderTitleInk (window);
+  [window performSelector: @selector(setSubtitle:) withObject: @""];
+  cleared = QuirkProbeHeaderTitleInk (window);
+  [window orderOut: nil];
+  detail = [NSString stringWithFormat: @"title alone %ldx%ldpx at y %ld; with subtitle \"%@\" %ldx%ldpx at y %ld; "
+    @"cleared %ldx%ldpx at y %ld", (long)plain.width, (long)plain.height, (long)plain.minY, subtitle ?: @"(nil)",
+    (long)both.width, (long)both.height, (long)both.minY, (long)cleared.width, (long)cleared.height, (long)cleared.minY];
+  if (plain.count > 0 && [subtitle isEqualToString: @"Saved to Drafts"]
+    && both.height >= plain.height + 8 && both.minY < plain.minY
+    && labs ((long)cleared.height - (long)plain.height) <= 1 && labs ((long)cleared.minY - (long)plain.minY) <= 1)
+    {
+      [self pass: @"header-bar-subtitle" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-subtitle" detail: detail];
+    }
+}
+
 /* With the toolbar in the header bar, a press on an item's empty part (a
    container) or a label drags the window, as a GTK header bar's does: only
    controls keep their presses (plugins-themes-Adwaita#36). */
@@ -10633,6 +10677,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarDocumentTitle];
+  [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
       [self checkSegmentedSelection];
@@ -10758,6 +10803,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarDocumentTitle];
+  [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
   [self checkFonts];
