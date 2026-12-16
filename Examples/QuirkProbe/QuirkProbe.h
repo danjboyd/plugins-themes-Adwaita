@@ -113,3 +113,7 @@
 - (void) checkContextMenu;
 - (void) showContextMenuDemo;
 @end
+
+/* Two columns of three rows, titled "Folder" and "Items". */
+@interface QuirkProbeBrowserDelegate : NSObject
+@end

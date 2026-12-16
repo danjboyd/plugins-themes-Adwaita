@@ -1358,10 +1358,21 @@ GnomeThemeIsSortIndicatorImage(NSImage *image, BOOL *ascending)
                      withFrame: (NSRect)rect
                         inView: (NSView *)view
 {
+  NSFont *font = GnomeThemePhase67HeaderFont (self);
+  NSColor *color = [self browserHeaderTextColor];
+
   (void)rect;
   (void)view;
-  [cell setFont: GnomeThemePhase67HeaderFont (self)];
-  [cell setTextColor: [self browserHeaderTextColor]];
+  /* Only what differs: setting either marks the browser for display, and
+     this is called while it draws. */
+  if ([[cell font] isEqual: font] == NO)
+    {
+      [cell setFont: font];
+    }
+  if ([[cell textColor] isEqual: color] == NO)
+    {
+      [cell setTextColor: color];
+    }
 }
 
 /* A browser's columns are lists: GNUstep fills their rows with

@@ -417,10 +417,23 @@ GnomeThemeViewHasFocus(NSView *view)
   return NO;
 }
 
+/* Notes that `view` has the focus, and repaints what that changes: the
+   field that had it before (so its ring clears) and `view` with its ring,
+   which is drawn outside the frame. Search fields and combo boxes call this
+   from their -drawWithFrame:inView: while focused, so when nothing changed
+   (`whileDrawing` and `view` is already the focused one) it marks nothing:
+   marking a view for display while it draws repaints it on every update in
+   its window, as with the pop-ups in #163. Starting to edit a field, which
+   isn't a draw, always repaints it. */
 static void
-GnomeThemeTrackFocusedEntryView(NSView *view)
+GnomeThemeTrackFocusedEntryView(NSView *view, BOOL whileDrawing)
 {
   if (view == nil)
+    {
+      return;
+    }
+
+  if (whileDrawing && GnomeThemeLastFocusedEntryView == view)
     {
       return;
     }
@@ -4358,7 +4371,7 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
 
   if (controlView != nil)
     {
-      GnomeThemeTrackFocusedEntryView (controlView);
+      GnomeThemeTrackFocusedEntryView (controlView, NO);
     }
 
   return editor;
@@ -4610,7 +4623,7 @@ forStartingGlyphAtIndex: *glyph
 
   if (focused)
     {
-      GnomeThemeTrackFocusedEntryView (controlView);
+      GnomeThemeTrackFocusedEntryView (controlView, YES);
     }
 
   GnomeThemeDrawEntryChrome (theme, controlView, cellFrame, enabled, focused, NO);
@@ -5721,7 +5734,7 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
 
   if (focused)
     {
-      GnomeThemeTrackFocusedEntryView (controlView);
+      GnomeThemeTrackFocusedEntryView (controlView, YES);
     }
 
   GnomeThemeResolveEntryColors (theme,
