@@ -121,6 +121,57 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   return QuirkProbeHex ([rep colorAtX: x y: y]);
 }
 
+/* The title of a browser's first column, as its window shows it: read from
+   the window's backing after only what's marked has drawn, so a title left
+   in the old palette counts. The pixel least like the title's background,
+   as "#rrggbb", and whether it's lighter than that background. */
+static NSString *
+QuirkProbeShownBrowserTitle(NSBrowser *browser, BOOL *lighter)
+{
+  NSWindow *window = [browser window];
+  NSView *content = [window contentView];
+  NSRect title = [content convertRect: [browser titleFrameOfColumn: 0] fromView: browser];
+  NSRect bounds = [content bounds];
+  NSBitmapImageRep *rep;
+  NSColor *back, *ink = nil;
+  CGFloat scale, backSum, best = -1.0;
+  NSInteger x, y, x0, y0, x1, y1;
+
+  [window displayIfNeeded];
+  [content lockFocus];
+  rep = AUTORELEASE ([[NSBitmapImageRep alloc] initWithFocusedViewRect: bounds]);
+  [content unlockFocus];
+  scale = [rep pixelsWide] / NSWidth (bounds);
+  x0 = (NSInteger)(NSMinX (title) * scale);
+  x1 = (NSInteger)(NSMaxX (title) * scale);
+  y0 = (NSInteger)((NSHeight (bounds) - NSMaxY (title)) * scale);
+  y1 = (NSInteger)((NSHeight (bounds) - NSMinY (title)) * scale);
+  back = [[rep colorAtX: x0 + 2 y: y0 + 2] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  backSum = [back redComponent] + [back greenComponent] + [back blueComponent];
+  for (y = y0; y < y1 && y < [rep pixelsHigh]; y++)
+    {
+      for (x = x0; x < x1 && x < [rep pixelsWide]; x++)
+        {
+          NSColor *c = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+          CGFloat d = fabs ([c redComponent] - [back redComponent])
+            + fabs ([c greenComponent] - [back greenComponent])
+            + fabs ([c blueComponent] - [back blueComponent]);
+
+          if (d > best)
+            {
+              best = d;
+              ink = c;
+            }
+        }
+    }
+  if (lighter != NULL)
+    {
+      *lighter = ink != nil
+        && [ink redComponent] + [ink greenComponent] + [ink blueComponent] > backSum;
+    }
+  return QuirkProbeHex (ink);
+}
+
 @implementation QuirkProbe (LiveSettings)
 
 - (void) checkLiveSettings
@@ -137,6 +188,11 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   NSTimeInterval heard;
   int colorsChanges;
   NSString *lightWindow, *darkWindow, *lightColor, *darkColor, *backColor, *backWindow;
+  NSWindow *browserWindow;
+  NSBrowser *browser;
+  QuirkProbeBrowserDelegate *browserDelegate;
+  NSString *lightTitle, *darkTitle, *backTitle;
+  BOOL lightTitleLighter, darkTitleLighter;
   CGFloat lightFont, largeFont, backFont, oldButtonFont, newButtonFont;
   CGFloat expected = 11.0 * 96.0 / 72.0;
   BOOL ok;
@@ -171,6 +227,19 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   [text setString: @"Typed"];
   [[window contentView] addSubview: text];
   [window orderFront: nil];
+  /* A browser with column titles, open across the changes: its titles
+     follow the palette with nothing forcing a redraw. */
+  browserWindow = [self windowWithFrame: NSMakeRect (360, 100, 320, 200) title: @"Live settings browser"];
+  browser = AUTORELEASE ([[NSBrowser alloc] initWithFrame: NSMakeRect (10, 10, 300, 180)]);
+  browserDelegate = AUTORELEASE ([QuirkProbeBrowserDelegate new]);
+  [browser setDelegate: browserDelegate];
+  [browser setTitled: YES];
+  [browser setMaxVisibleColumns: 2];
+  [[browserWindow contentView] addSubview: browser];
+  [browser loadColumnZero];
+  [browserWindow orderFront: nil];
+  [browserWindow display];
+  lightTitle = QuirkProbeShownBrowserTitle (browser, &lightTitleLighter);
   lightWindow = QuirkProbeSampleWindow (window, 200, 10);
   lightColor = QuirkProbeHex ([NSColor windowBackgroundColor]);
   lightFont = [[NSFont systemFontOfSize: 0] pointSize];
@@ -181,6 +250,7 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
   QuirkProbeSystemColorsChanges = 0;
   heard = QuirkProbeWriteKeyfileAndWait (path, changed);
   colorsChanges = QuirkProbeSystemColorsChanges;
+  darkTitle = QuirkProbeShownBrowserTitle (browser, &darkTitleLighter);
   darkWindow = QuirkProbeSampleWindow (window, 200, 10);
   darkColor = QuirkProbeHex ([NSColor windowBackgroundColor]);
   largeFont = [[NSFont systemFontOfSize: 0] pointSize];
@@ -215,6 +285,7 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
 
   /* And back. */
   heard = QuirkProbeWriteKeyfileAndWait (path, original);
+  backTitle = QuirkProbeShownBrowserTitle (browser, NULL);
   backWindow = QuirkProbeSampleWindow (window, 200, 10);
   backColor = QuirkProbeHex ([NSColor windowBackgroundColor]);
   backFont = [[NSFont systemFontOfSize: 0] pointSize];
@@ -226,6 +297,16 @@ QuirkProbeSampleWindow(NSWindow *window, NSInteger x, NSInteger y)
         detail: [NSString stringWithFormat:
          @"heard after %.2fs; window %@ (was %@), system font %.3f (was %.3f)",
          heard, backWindow, lightWindow, backFont, lightFont]];
+
+  ok = heard >= 0.0 && lightTitleLighter == NO && darkTitleLighter
+    && [darkTitle isEqualToString: lightTitle] == NO && [backTitle isEqualToString: lightTitle];
+  [self liveSettingsResult: ok ident: @"live-settings-browser-title"
+        detail: [NSString stringWithFormat:
+         @"an open browser's column title, as shown: %@ (%@ than its background) -> dark %@ (%@) -> back %@ "
+         @"(want dark text, then light, then the same as at first)",
+         lightTitle, lightTitleLighter ? @"lighter" : @"darker", darkTitle,
+         darkTitleLighter ? @"lighter" : @"darker", backTitle]];
+  [browserWindow orderOut: nil];
 
   /* High contrast (org.gnome.desktop.a11y.interface): on, then off. */
   {

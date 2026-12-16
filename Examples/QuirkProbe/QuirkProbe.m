@@ -605,6 +605,52 @@ QuirkProbeFindText (NSView *view, NSString *text)
 - (BOOL) _inEditing;
 @end
 
+/* Count their own draws, for checks on repainting with nothing changed. */
+@interface QuirkProbeCountingSearchField : NSSearchField
+{
+@public
+  NSUInteger draws;
+}
+@end
+
+@implementation QuirkProbeCountingSearchField
+- (void) drawRect: (NSRect)rect
+{
+  draws++;
+  [super drawRect: rect];
+}
+@end
+
+@interface QuirkProbeCountingComboBox : NSComboBox
+{
+@public
+  NSUInteger draws;
+}
+@end
+
+@implementation QuirkProbeCountingComboBox
+- (void) drawRect: (NSRect)rect
+{
+  draws++;
+  [super drawRect: rect];
+}
+@end
+
+@interface QuirkProbeCountingBrowser : NSBrowser
+{
+@public
+  NSUInteger draws;
+}
+@end
+
+@implementation QuirkProbeCountingBrowser
+- (void) drawRect: (NSRect)rect
+{
+  draws++;
+  [super drawRect: rect];
+}
+@end
+
 /* Records what a text field's -stringValue says in
    controlTextDidChange: (#73). */
 @interface QuirkProbeTextChangeDelegate : NSObject
@@ -730,10 +776,6 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
     }
   return distance + (MAX ([a count], [b count]) - count) * 10;
 }
-
-/* Two columns of three rows, titled "Folder" and "Items". */
-@interface QuirkProbeBrowserDelegate : NSObject
-@end
 
 @implementation QuirkProbeBrowserDelegate
 - (NSInteger) browser: (NSBrowser *)browser numberOfRowsInColumn: (NSInteger)column
@@ -8675,6 +8717,60 @@ QuirkProbeStripedBitmap (NSInteger pixels, BOOL striped)
    only the window: the theme's scrollers are overlay indicators (hidden
    when nothing overflows, as here), and GSTheme's grey bezel round the
    scroller is left out. */
+/* A browser with column titles doesn't draw again when something else in
+   its window does: drawing a title set the title cell's font and colour,
+   which marked the browser for display, so it drew on every update. */
+- (void) checkBrowserTitleRepaints
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 420, 260) title: @"Probe Browser Repaints"];
+  QuirkProbeCountingBrowser *browser
+    = AUTORELEASE ([[QuirkProbeCountingBrowser alloc] initWithFrame: NSMakeRect (10, 10, 300, 180)]);
+  QuirkProbeBrowserDelegate *delegate = AUTORELEASE ([QuirkProbeBrowserDelegate new]);
+  NSTextField *label = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (320, 160, 90, 20)]);
+  NSUInteger busy, quiet, i;
+  NSString *detail;
+
+  [label setEditable: NO];
+  [label setSelectable: NO];
+  [label setBezeled: NO];
+  [label setDrawsBackground: NO];
+  [browser setDelegate: delegate];
+  [browser setTitled: YES];
+  [browser setMaxVisibleColumns: 2];
+  [[window contentView] addSubview: browser];
+  [[window contentView] addSubview: label];
+  [browser loadColumnZero];
+  [window orderFront: nil];
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: QuirkProbeSettleDelay]];
+  [window display];
+  [window displayIfNeeded];
+  browser->draws = 0;
+  for (i = 0; i < 10; i++)
+    {
+      [label setStringValue: [NSString stringWithFormat: @"%lu", (unsigned long)i]];
+      [window displayIfNeeded];
+    }
+  busy = browser->draws;
+  browser->draws = 0;
+  for (i = 0; i < 5; i++)
+    {
+      [window displayIfNeeded];
+    }
+  quiet = browser->draws;
+  [window orderOut: nil];
+
+  detail = [NSString stringWithFormat: @"titled browser draws: %lu with 10 label updates, %lu with nothing changing "
+    @"(want 0 and 0)", (unsigned long)busy, (unsigned long)quiet];
+  if (busy == 0 && quiet == 0)
+    {
+      [self pass: @"browser-title-repaints" detail: detail];
+    }
+  else
+    {
+      [self fail: @"browser-title-repaints" detail: detail];
+    }
+}
+
 - (void) checkBrowserScrollerBezel
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 320, 200) title: @"Probe Browser Scroller"];
@@ -9142,6 +9238,183 @@ QuirkProbeAboutIconInk (NSDictionary *options, QuirkProbePixelTest test)
   else
     {
       [self fail: @"search-placeholder-focused" detail: detail];
+    }
+}
+
+/* Presses Tab in `window`, through NSApp as a real key arrives. */
+static void
+QuirkProbePressTab (NSWindow *window)
+{
+  NSString *tab = @"\t";
+  NSEventType types[2] = { NSKeyDown, NSKeyUp };
+  NSUInteger i;
+
+  for (i = 0; i < 2; i++)
+    {
+      [NSApp sendEvent: [NSEvent keyEventWithType: types[i]
+                                         location: NSZeroPoint
+                                    modifierFlags: 0
+                                        timestamp: 0
+                                     windowNumber: [window windowNumber]
+                                          context: nil
+                                       characters: tab
+                      charactersIgnoringModifiers: tab
+                                        isARepeat: NO
+                                          keyCode: 23]];
+    }
+}
+
+/* The focus ring over a light or a dark window: clearly bluer than it is
+   red, whatever its brightness. Greys never are. */
+static BOOL
+QuirkProbeIsRingTint (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return blue > 100 && blue > red + 40;
+}
+
+/* Focus-ring pixels around `control`, as the window shows them: read from
+   its backing, not drawn again, so a ring left behind counts. The ring is
+   drawn outside the control's frame. */
+static NSUInteger
+QuirkProbeShownRingPixels (NSView *content, NSView *control)
+{
+  NSBitmapImageRep *rep;
+  NSRect bounds = [content bounds];
+  NSRect area = NSInsetRect ([control frame], -5.0, -5.0);
+  CGFloat scale;
+
+  [content lockFocus];
+  rep = AUTORELEASE ([[NSBitmapImageRep alloc] initWithFocusedViewRect: bounds]);
+  [content unlockFocus];
+  scale = [rep pixelsWide] / NSWidth (bounds);
+  area = NSMakeRect (NSMinX (area) * scale, (NSHeight (bounds) - NSMaxY (area)) * scale,
+                     NSWidth (area) * scale, NSHeight (area) * scale);
+  return QuirkProbeMeasureIn (rep, QuirkProbeIsRingTint, area).count;
+}
+
+/* A focused search field or combo box doesn't draw again when something
+   else in its window does: drawing it used to mark it for display, so a
+   label updating 10 times a second repainted it 10 times a second too.
+   The ring still moves: it clears from the field that had the focus and
+   shows on the new one, by Tab or by click, with only what's marked drawn.
+   With another window key the field keeps its ring, as before. */
+- (void) checkFocusedEntryRepaints
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 400, 230) title: @"Probe Focus Repaints"];
+  NSWindow *other = [self windowWithFrame: NSMakeRect (520, 60, 200, 80) title: @"Probe Focus Other"];
+  NSView *content = [window contentView];
+  QuirkProbeCountingSearchField *search
+    = AUTORELEASE ([[QuirkProbeCountingSearchField alloc] initWithFrame: NSMakeRect (20, 116, 260, 34)]);
+  QuirkProbeCountingComboBox *combo
+    = AUTORELEASE ([[QuirkProbeCountingComboBox alloc] initWithFrame: NSMakeRect (20, 66, 260, 34)]);
+  NSTextField *field = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (20, 16, 260, 34)]);
+  NSTextField *label = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (300, 125, 80, 20)]);
+  NSMutableString *detail = [NSMutableString string];
+  NSWindow *previousKey = [NSApp keyWindow];
+  NSUInteger searchIdle, comboIdle, backgroundIdle, i;
+  BOOL otherKey;
+  NSUInteger r1, r2, r3, r4, r5, r6, r7, r8;
+  BOOL editing = YES;
+  BOOL ok;
+
+  [label setEditable: NO];
+  [label setSelectable: NO];
+  [label setBezeled: NO];
+  [label setDrawsBackground: NO];
+  [combo addItemWithObjectValue: @"Cantarell"];
+  [content addSubview: search];
+  [content addSubview: combo];
+  [content addSubview: field];
+  [content addSubview: label];
+  [window makeKeyAndOrderFront: nil];
+  /* After ordering front, which works the loop out again. */
+  [search setNextKeyView: combo];
+  [combo setNextKeyView: field];
+  [field setNextKeyView: search];
+  [window makeFirstResponder: search];
+  /* Let the window map and settle first: a late expose redraws what it
+     uncovers, which is no repaint of the theme's. */
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: QuirkProbeSettleDelay]];
+  [window display];
+  [window displayIfNeeded];
+
+  /* Idle: a label elsewhere changes, and only what's marked draws. */
+  search->draws = 0;
+  for (i = 0; i < 10; i++)
+    {
+      [label setStringValue: [NSString stringWithFormat: @"%lu", (unsigned long)i]];
+      [window displayIfNeeded];
+    }
+  searchIdle = search->draws;
+  r1 = QuirkProbeShownRingPixels (content, search);
+
+  /* Tab to the combo box: the search field's ring clears. */
+  QuirkProbePressTab (window);
+  [window displayIfNeeded];
+  editing = editing && [combo currentEditor] != nil;
+  r2 = QuirkProbeShownRingPixels (content, search);
+  r3 = QuirkProbeShownRingPixels (content, combo);
+  combo->draws = 0;
+  for (i = 0; i < 10; i++)
+    {
+      [label setStringValue: [NSString stringWithFormat: @"c%lu", (unsigned long)i]];
+      [window displayIfNeeded];
+    }
+  comboIdle = combo->draws;
+
+  /* Click into the text field (as its -mouseDown: does): the combo box's
+     ring clears. */
+  [window makeFirstResponder: field];
+  [window displayIfNeeded];
+  editing = editing && [field currentEditor] != nil;
+  r4 = QuirkProbeShownRingPixels (content, combo);
+  r5 = QuirkProbeShownRingPixels (content, field);
+
+  /* Tab round to the search field again. */
+  QuirkProbePressTab (window);
+  [window displayIfNeeded];
+  editing = editing && [search currentEditor] != nil;
+  r6 = QuirkProbeShownRingPixels (content, field);
+  r7 = QuirkProbeShownRingPixels (content, search);
+
+  /* Another window becomes key. An entry keeps its ring then, as it did
+     before; nothing starts drawing again and again either. */
+  [other makeKeyAndOrderFront: nil];
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+  otherKey = [other isKeyWindow];
+  [window displayIfNeeded];
+  search->draws = 0;
+  for (i = 0; i < 10; i++)
+    {
+      [label setStringValue: [NSString stringWithFormat: @"b%lu", (unsigned long)i]];
+      [window displayIfNeeded];
+    }
+  backgroundIdle = search->draws;
+  r8 = QuirkProbeShownRingPixels (content, search);
+
+  [self saveWindow: window named: @"focused-entry-repaints"];
+  [window makeFirstResponder: nil];
+  [other orderOut: nil];
+  [window orderOut: nil];
+  [previousKey makeKeyWindow];
+
+  [detail appendFormat: @"draws with 10 label updates: focused search field %lu, focused combo box %lu "
+    @"(want 0); ring pixels shown: search %lu, Tab to combo: search %lu combo %lu, click into text field: "
+    @"combo %lu field %lu, Tab to search: field %lu search %lu; other window key (%@): search ring %lu, "
+    @"draws with 10 label updates %lu; editing %@",
+    (unsigned long)searchIdle, (unsigned long)comboIdle, (unsigned long)r1, (unsigned long)r2,
+    (unsigned long)r3, (unsigned long)r4, (unsigned long)r5, (unsigned long)r6, (unsigned long)r7,
+    otherKey ? @"yes" : @"no", (unsigned long)r8, (unsigned long)backgroundIdle, editing ? @"yes" : @"no"];
+  ok = searchIdle == 0 && comboIdle == 0 && editing
+    && r1 > 20 && r2 == 0 && r3 > 20 && r4 == 0 && r5 > 20 && r6 == 0 && r7 > 20
+    && otherKey && r8 > 20 && backgroundIdle == 0;
+  if (ok)
+    {
+      [self pass: @"focused-entry-repaints" detail: detail];
+    }
+  else
+    {
+      [self fail: @"focused-entry-repaints" detail: detail];
     }
 }
 
@@ -10797,6 +11070,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkRulerMarks];
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
+  [self checkBrowserTitleRepaints];
   [self checkPanelIcons];
   [self checkTrellisIconTemplates];
   [self checkImageButtonSize];
@@ -10804,6 +11078,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];
   [self checkSearchPlaceholderFocused];
+  [self checkFocusedEntryRepaints];
   [self checkStringValueWhileTyping];
   [self checkPopoverPanel];
   [self checkAutohideTileSettles];
@@ -10925,6 +11200,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkRulerMarks];
   [self checkPopUpArchivedArrow];
   [self checkBrowserScrollerBezel];
+  [self checkBrowserTitleRepaints];
   [self checkPanelIcons];
   [self checkTrellisIconTemplates];
   [self checkImageButtonSize];
@@ -10932,6 +11208,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkTintedImageReps];
   [self checkMenuHoverTextColor];
   [self checkSearchPlaceholderFocused];
+  [self checkFocusedEntryRepaints];
   [self checkStringValueWhileTyping];
   [self checkPopoverPanel];
   [self checkAutohideTileSettles];
