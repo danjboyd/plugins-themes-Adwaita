@@ -4673,6 +4673,42 @@ GnomeThemeDisabledSegmentColor(GSTheme *theme, NSView *controlView)
   return GnomeThemeBlend (color, window, 0.5);
 }
 
+/* What -[NSSegmentedCell drawSegment:inFrame:withView:] does that the
+   theme's drawing doesn't: it records the segment's frame, which the stock
+   -stopTracking:at:inView:mouseIsUp: hit-tests. NO when the cell's segments
+   can't be reached, and the original has to run (#165). */
+static BOOL
+GnomeThemeRecordSegmentFrame(NSSegmentedCell *cell, NSInteger segmentIndex, NSRect frame)
+{
+  static Ivar itemsIvar = NULL;
+  static BOOL looked = NO;
+  NSArray *items;
+  id segment;
+
+  if (looked == NO)
+    {
+      itemsIvar = class_getInstanceVariable ([NSSegmentedCell class], "_items");
+      looked = YES;
+    }
+  if (itemsIvar == NULL)
+    {
+      return NO;
+    }
+  items = object_getIvar (cell, itemsIvar);
+  if ([items isKindOfClass: [NSArray class]] == NO
+    || segmentIndex < 0 || (NSUInteger)segmentIndex >= [items count])
+    {
+      return NO;
+    }
+  segment = [items objectAtIndex: segmentIndex];
+  if ([segment respondsToSelector: @selector(setFrame:)] == NO)
+    {
+      return NO;
+    }
+  [(NSView *)segment setFrame: frame];
+  return YES;
+}
+
 - (void) _overrideNSSegmentedCellMethod_drawSegment: (NSInteger)segmentIndex
                                             inFrame: (NSRect)frame
                                            withView: (NSView *)view
@@ -4704,9 +4740,17 @@ GnomeThemeDisabledSegmentColor(GSTheme *theme, NSView *controlView)
 
   state = selected ? GSThemeSelectedState : GSThemeNormalState;
 
-  if (originalIMP != NULL)
+  /* The theme draws the segment, its label and its image itself, so the
+     original only needs to run for what the theme doesn't do, recording the
+     segment's frame, or with no theme to draw. It drew the segment twice
+     besides, and on libs-gui 0.32.0 leaks its label's attributes, a
+     paragraph style and a dictionary on every draw (#165). */
+  if (theme == nil || GnomeThemeRecordSegmentFrame (cell, segmentIndex, frame) == NO)
     {
-      originalIMP (self, _cmd, segmentIndex, frame, view);
+      if (originalIMP != NULL)
+        {
+          originalIMP (self, _cmd, segmentIndex, frame, view);
+        }
     }
 
   if (theme == nil)
