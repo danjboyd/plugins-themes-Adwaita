@@ -561,6 +561,18 @@ GnomeThemeComboBoxButtonWidth(NSRect cellFrame)
 /* Set while a pop-up button cell draws its title (see
    -_overrideNSPopUpButtonCellMethod_drawInteriorWithFrame:inView:). */
 static BOOL GnomeThemeDrawingPopUpTitle = NO;
+/* For that title: the font it's drawn in (GnomeThemePopUpTitleFont), and
+   whether the item's image is GNUstep's arrow, which isn't drawn. Kept
+   here, not set on the cell and item: -setFont: and -setImage: mark the
+   button for display, so each draw asked for another. */
+static NSFont *GnomeThemeCurrentPopUpTitleFont = nil;
+static BOOL GnomeThemeHidesPopUpItemImage = NO;
+
+NSFont *
+GnomeThemePopUpTitleFont(void)
+{
+  return GnomeThemeCurrentPopUpTitleFont;
+}
 
 static NSRect
 GnomeThemeComboBoxButtonRect(NSRect cellFrame)
@@ -5418,23 +5430,22 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
   NSPopUpArrowPosition originalArrowPosition = [cell arrowPosition];
   NSMenuItem *item = [cell menuItem];
   NSImage *arrowImage = [cell _currentArrowImage];
-  NSImage *savedImage = nil;
+  BOOL hidesImage;
+  BOOL iconMenu;
   NSRect contentFrame = cellFrame;
-  NSFont *originalFont = [cell font];
-  NSFont *popupFont = GnomeThemeEmphasizedFont (originalFont, (NSCell *)self, controlView);
+  NSFont *popupFont = GnomeThemeEmphasizedFont ([cell font], (NSCell *)self, controlView);
   NSRect chevronFrame;
+  BOOL wasDrawingTitle = GnomeThemeDrawingPopUpTitle;
+  BOOL wasHidingImage = GnomeThemeHidesPopUpItemImage;
+  NSFont *previousFont = GnomeThemeCurrentPopUpTitleFont;
 
   /* The theme's -_currentArrowImage is nil, so only an image put on the
      item before the theme loaded can be the arrow: that one, or one of
      GNUstep's arrow images by name, as items archived in a Gorm file carry
      it (the Page Layout panel's empty Custom pop-up showed the nibble
      beside the chevron). */
-  if (item != nil && [item image] != nil
-    && ([item image] == arrowImage || GnomeThemeIsPopUpArrowImage (cell, [item image])))
-    {
-      savedImage = RETAIN ([item image]);
-      [item setImage: nil];
-    }
+  hidesImage = item != nil && [item image] != nil
+    && ([item image] == arrowImage || GnomeThemeIsPopUpArrowImage (cell, [item image]));
 
   [cell setArrowPosition: NSPopUpNoArrow];
   contentFrame.origin.x += 10.0;
@@ -5445,31 +5456,77 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
      chevron. The chevron keeps its place, drawn below in the frame it has
      always had. */
   contentFrame.size.width = MAX (0.0, NSMinX (GnomeThemeComboBoxButtonRect (chevronFrame)) - NSMinX (contentFrame));
-  if (popupFont != nil)
+  /* An icon-only pop-up that asked for no arrow (an image and no title:
+     libs-gui's pop-up cell reports NSImageRight whatever it was set to) is
+     GNOME's icon-only menu button (open-menu-symbolic, view-more-symbolic): no chevron, and the
+     icon has the whole button, so it sits in the middle. An icon button's
+     34pt left no room for it beside the chevron. A pop-up with a title
+     keeps its chevron whatever it asked for, as before. */
+  iconMenu = originalArrowPosition == NSPopUpNoArrow
+    && item != nil && [item image] != nil && hidesImage == NO
+    && ([cell imagePosition] == NSImageOnly || [[item title] length] == 0);
+  if (iconMenu)
     {
-      [cell setFont: popupFont];
+      /* libs-gui puts a pop-up's image 4pt in from the right of the frame
+         it is given (-[NSMenuItemCell imageRectForBounds:]): end the frame
+         there for the image to be in the middle. */
+      CGFloat imageWidth = [[item image] size].width;
+
+      contentFrame = cellFrame;
+      contentFrame.size.width = MAX (0.0, floor (NSMidX (cellFrame) + imageWidth / 2.0 + 4.0) - NSMinX (cellFrame));
     }
 
-  if (originalIMP != NULL)
+  /* The title's state is put back as it was, not to NO and nil: a pop-up
+     drawn while another's title draws (a cell drawing a cell) leaves the
+     outer one's alone. And it is put back if the drawing raises, so the
+     next menu item drawn doesn't take it as a pop-up title. */
+  NS_DURING
     {
-      GnomeThemeDrawingPopUpTitle = YES;
-      originalIMP (self, _cmd, contentFrame, controlView);
-      GnomeThemeDrawingPopUpTitle = NO;
+      if (originalIMP != NULL)
+        {
+          GnomeThemeDrawingPopUpTitle = YES;
+          GnomeThemeCurrentPopUpTitleFont = popupFont;
+          GnomeThemeHidesPopUpItemImage = hidesImage;
+          originalIMP (self, _cmd, contentFrame, controlView);
+          GnomeThemeHidesPopUpItemImage = wasHidingImage;
+          GnomeThemeCurrentPopUpTitleFont = previousFont;
+          GnomeThemeDrawingPopUpTitle = wasDrawingTitle;
+        }
+      if (iconMenu == NO)
+        {
+          [GnomeThemeActiveTheme () drawPopUpButtonCellInteriorWithFrame: chevronFrame
+                                                                 withCell: cell
+                                                                   inView: controlView];
+        }
     }
-  [GnomeThemeActiveTheme () drawPopUpButtonCellInteriorWithFrame: chevronFrame
-                                                         withCell: cell
-                                                           inView: controlView];
+  NS_HANDLER
+    {
+      GnomeThemeHidesPopUpItemImage = wasHidingImage;
+      GnomeThemeCurrentPopUpTitleFont = previousFont;
+      GnomeThemeDrawingPopUpTitle = wasDrawingTitle;
+      [cell setArrowPosition: originalArrowPosition];
+      [localException raise];
+    }
+  NS_ENDHANDLER
 
   [cell setArrowPosition: originalArrowPosition];
-  if (popupFont != nil)
-    {
-      [cell setFont: originalFont];
-    }
+}
 
-  if (item != nil && savedImage != nil)
+/* The image of a pop-up button's item, through NSMenuItemCell: none when
+   it is GNUstep's arrow, as the chevron is drawn instead. */
+- (void) _overrideNSMenuItemCellMethod_drawImageWithFrame: (NSRect)cellFrame
+                                                   inView: (NSView *)controlView
+{
+  typedef void (*DrawImageIMP)(id, SEL, NSRect, NSView *);
+  DrawImageIMP originalIMP = (DrawImageIMP)GnomeThemeOriginalMethodOfClass (_cmd, [NSMenuItemCell class]);
+
+  if (GnomeThemeHidesPopUpItemImage && [self isKindOfClass: [NSPopUpButtonCell class]])
     {
-      [item setImage: savedImage];
-      RELEASE (savedImage);
+      return;
+    }
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, cellFrame, controlView);
     }
 }
 
