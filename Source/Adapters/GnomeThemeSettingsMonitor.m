@@ -135,10 +135,6 @@ GnomeThemeMonitorModes(void)
 
 - (void) timeoutFired: (NSTimer *)timer
 {
-  if (timer == _timer)
-    {
-      DESTROY (_timer);
-    }
   [self runContext];
 }
 
@@ -183,8 +179,6 @@ GnomeThemeMonitorModes(void)
     }
   else
     {
-      [_timer invalidate];
-      DESTROY (_timer);
       g_poll (_fds, _count, 0);
       _prepared = NO;
       if (g_main_context_check (_context, _priority, _fds, _count))
@@ -262,27 +256,35 @@ GnomeThemeMonitorModes(void)
   [_watched removeAllObjects];
 }
 
+/* One repeating timer, added once to every mode and moved with
+   -setFireDate: each round (to the distant future while GLib has no
+   timeout). A new timer each round, the old one invalidated, piled up:
+   GNUstep drops an invalidated timer from a mode only when that mode next
+   runs, so the modal and tracking modes held thousands (Mail: 4,000 in 12
+   minutes, about 4 a second). */
 - (void) scheduleTimeout: (gint)timeout
 {
-  NSEnumerator *enumerator;
-  NSString *mode;
+  NSDate *when = (timeout < 0)
+    ? [NSDate distantFuture]
+    : [NSDate dateWithTimeIntervalSinceNow: timeout / 1000.0];
 
-  [_timer invalidate];
-  DESTROY (_timer);
-  if (timeout < 0)
+  if (_timer == nil)
     {
-      return;
+      NSEnumerator *enumerator;
+      NSString *mode;
+
+      _timer = RETAIN ([NSTimer timerWithTimeInterval: 3600.0 * 24.0 * 365.0
+                                                target: self
+                                              selector: @selector(timeoutFired:)
+                                              userInfo: nil
+                                               repeats: YES]);
+      enumerator = [GnomeThemeMonitorModes () objectEnumerator];
+      while ((mode = [enumerator nextObject]) != nil)
+        {
+          [[NSRunLoop currentRunLoop] addTimer: _timer forMode: mode];
+        }
     }
-  _timer = RETAIN ([NSTimer timerWithTimeInterval: timeout / 1000.0
-                                            target: self
-                                          selector: @selector(timeoutFired:)
-                                          userInfo: nil
-                                           repeats: NO]);
-  enumerator = [GnomeThemeMonitorModes () objectEnumerator];
-  while ((mode = [enumerator nextObject]) != nil)
-    {
-      [[NSRunLoop currentRunLoop] addTimer: _timer forMode: mode];
-    }
+  [_timer setFireDate: when];
 }
 
 @end
