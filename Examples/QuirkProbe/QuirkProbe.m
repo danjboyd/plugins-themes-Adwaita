@@ -3194,6 +3194,82 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
    background, in any palette (plugins-themes-Adwaita#7: in the dark one it
    was 2/255 darker than the others). Runs with the dark and high contrast
    header bar runs too. */
+/* Drawing segments leaves nothing behind: on libs-gui 0.32.0 the stock
+   -drawSegment:inFrame:withView: leaks its label's attributes, a paragraph
+   style and a dictionary, per segment per draw, and the theme called it
+   (#165). The segments' frames, which that method recorded, are still
+   there for the stock tracking to hit-test: a click in "select any" or
+   momentary mode lands on the segment under it. */
+- (void) checkSegmentDrawLeak
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segment Leak"];
+  NSSegmentedControl *control = AUTORELEASE ([[NSSegmentedControl alloc] initWithFrame: NSMakeRect (20, 20, 240, 34)]);
+  NSSegmentedCell *cell;
+  Class styleClass = [NSMutableParagraphStyle class];
+  Class dictionaryClass = NSClassFromString (@"GSDictionary");
+  int stylesBefore, dictionariesBefore, styles, dictionaries;
+  NSPoint inSecond, inFirst;
+  NSInteger i, picked, momentary;
+  BOOL wasActive;
+  NSString *detail;
+
+  [control setSegmentCount: 2];
+  [control setLabel: @"Day" forSegment: 0];
+  [control setLabel: @"Week" forSegment: 1];
+  [control setWidth: 110 forSegment: 0];
+  [control setWidth: 110 forSegment: 1];
+  [[window contentView] addSubview: control];
+  [window orderFront: nil];
+  for (i = 0; i < 10; i++)
+    {
+      CREATE_AUTORELEASE_POOL (pool);
+      [control display];
+      RELEASE (pool);
+    }
+  wasActive = GSDebugAllocationActive (YES);
+  stylesBefore = GSDebugAllocationCount (styleClass);
+  dictionariesBefore = dictionaryClass != Nil ? GSDebugAllocationCount (dictionaryClass) : 0;
+  for (i = 0; i < 100; i++)
+    {
+      CREATE_AUTORELEASE_POOL (pool);
+      [control display];
+      RELEASE (pool);
+    }
+  styles = GSDebugAllocationCount (styleClass) - stylesBefore;
+  dictionaries = dictionaryClass != Nil ? GSDebugAllocationCount (dictionaryClass) - dictionariesBefore : 0;
+  GSDebugAllocationActive (wasActive);
+
+  cell = [control cell];
+  [cell setTrackingMode: NSSegmentSwitchTrackingSelectAny];
+  [control display];
+  inSecond = NSMakePoint (NSMinX ([control bounds]) + 165, NSMidY ([control bounds]));
+  [cell stopTracking: inSecond at: inSecond inView: control mouseIsUp: YES];
+  picked = [cell isSelectedForSegment: 1] ? 1 : ([cell isSelectedForSegment: 0] ? 0 : -1);
+  /* Momentary too: the stock tracking picks the segment under the click,
+     whose tag the action reads. */
+  [cell setTrackingMode: NSSegmentSwitchTrackingMomentary];
+  [cell setSelected: NO forSegment: 0];
+  [cell setSelected: NO forSegment: 1];
+  [control display];
+  inFirst = NSMakePoint (NSMinX ([control bounds]) + 55, NSMidY ([control bounds]));
+  [cell stopTracking: inFirst at: inFirst inView: control mouseIsUp: YES];
+  momentary = [cell selectedSegment];
+  [window orderOut: nil];
+
+  detail = [NSString stringWithFormat: @"left after 100 draws of two segments: %d paragraph style(s), %d "
+    @"dictionar(ies) (want under 10 each); a click at x 165 in \"select any\" mode picked segment %ld (want 1), "
+    @"at x 55 in momentary mode %ld (want 0)",
+    styles, dictionaries, (long)picked, (long)momentary];
+  if (styles < 10 && dictionaries < 10 && picked == 1 && momentary == 0)
+    {
+      [self pass: @"segment-draw-leak" detail: detail];
+    }
+  else
+    {
+      [self fail: @"segment-draw-leak" detail: detail];
+    }
+}
+
 - (void) checkSegmentedSelection
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segments"];
@@ -11022,6 +11098,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
       [self checkSegmentedSelection];
+      [self checkSegmentDrawLeak];
       [self checkSegmentSeparator];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
@@ -11132,6 +11209,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkToolbarViewItemWidth];
   [self checkToolbarPriorityOverflow];
   [self checkSegmentedSelection];
+  [self checkSegmentDrawLeak];
   [self checkSegmentSeparator];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
