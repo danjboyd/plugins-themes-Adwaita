@@ -4278,6 +4278,38 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
                                 GnomeThemeScrollerIsHorizontal (scroller));
 }
 
+/* The height of a line of text in font, as measured with "Ag". It only
+   depends on the font, so it's kept per font name and size: measuring it
+   on every text field draw was about a fifth of a large canvas redraw
+   (#164). */
+static CGFloat
+GnomeThemeFontLineHeight(NSFont *font)
+{
+  static NSMutableDictionary *heights = nil;
+  NSString *key;
+  NSNumber *known;
+  CGFloat height;
+
+  if (font == nil)
+    {
+      return 0.0;
+    }
+  key = [NSString stringWithFormat: @"%@ %.3f", [font fontName], (double)[font pointSize]];
+  if (heights == nil)
+    {
+      heights = [NSMutableDictionary new];
+    }
+  known = [heights objectForKey: key];
+  if (known != nil)
+    {
+      return [known doubleValue];
+    }
+  height = [@"Ag" sizeWithAttributes:
+    [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]].height;
+  [heights setObject: [NSNumber numberWithDouble: height] forKey: key];
+  return height;
+}
+
 - (NSRect) _overrideNSTextFieldCellMethod_titleRectForBounds: (NSRect)aRect
 {
   typedef NSRect (*TitleRectIMP)(id, SEL, NSRect);
@@ -4289,27 +4321,23 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
      text. */
   BOOL headerCell = [cell isKindOfClass: [NSTableHeaderCell class]];
   NSRect titleRect = (originalIMP != NULL && headerCell == NO) ? originalIMP (self, _cmd, aRect) : aRect;
-  NSFont *font = GnomeThemeResolvedEditorFont (cell);
-  NSDictionary *attributes = nil;
-  NSSize titleSize;
-
-  attributes = [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName];
-  titleSize = [@"Ag" sizeWithAttributes: attributes];
+  NSSize titleSize = NSMakeSize (0.0, GnomeThemeFontLineHeight (GnomeThemeResolvedEditorFont (cell)));
 
   /* Labels (text fields without a bezel) whose text needs more than one line
      (line breaks, or a wrapping cell too narrow for it) keep the full rect;
      centring them on one line showed only their first line, e.g. an NSAlert's
      informative text. Cells drawn by table and header views stay single-line. */
+  /* Only when the frame has room for a second line; a one-line label that's
+     too long keeps being centred (and clipped) as before. That's checked
+     first: measuring the whole string is the expensive part (#164). */
   if ([cell isBezeled] == NO && [cell isBordered] == NO
+    && NSHeight (aRect) >= 2.0 * titleSize.height
     && [[cell controlView] isKindOfClass: [NSTextField class]])
     {
       NSString *string = [cell stringValue];
-      BOOL hasBreaks = [string rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound;
-      BOOL overflows = [cell wraps] && [[cell attributedStringValue] size].width > NSWidth (titleRect);
 
-      /* Only when the frame has room for a second line; a one-line label that's
-         too long keeps being centred (and clipped) as before. */
-      if ((hasBreaks || overflows) && NSHeight (aRect) >= 2.0 * titleSize.height)
+      if ([string rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound
+        || ([cell wraps] && [[cell attributedStringValue] size].width > NSWidth (titleRect)))
         {
           return titleRect;
         }

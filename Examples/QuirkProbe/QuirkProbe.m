@@ -3270,6 +3270,69 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* #164: a text field cell's title rect measured "Ag" on every call to get
+   its font's line height, and a wrapping label measured its whole string
+   even when its frame had no room for a second line. Both ran on every
+   text field draw, a fifth of a large canvas redraw. After one warm-up
+   call per font, working out the rect measures no text. */
+static long QuirkProbeTextMeasures;
+static IMP QuirkProbeOriginalSizeWithAttributes;
+
+static NSSize
+QuirkProbeCountingSizeWithAttributes (id self, SEL _cmd, NSDictionary *attributes)
+{
+  QuirkProbeTextMeasures++;
+  return ((NSSize (*)(id, SEL, NSDictionary *))QuirkProbeOriginalSizeWithAttributes) (self, _cmd, attributes);
+}
+
+- (void) checkTitleRectMeasures
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 120) title: @"QuirkProbe Title Rect"];
+  NSTextField *label = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (20, 70, 120, 17)]);
+  NSTextField *field = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (20, 20, 200, 24)]);
+  Method method = class_getInstanceMethod ([NSString class], @selector(sizeWithAttributes:));
+  NSRect labelRect, fieldRect, firstLabel, firstField;
+  BOOL steady = YES;
+  long measures;
+  NSInteger i;
+
+  [label setBezeled: NO];
+  [label setBordered: NO];
+  [label setEditable: NO];
+  [[label cell] setWraps: YES];
+  [label setStringValue: @"A label long enough to need wrapping"];
+  [field setStringValue: @"Field"];
+  [[window contentView] addSubview: label];
+  [[window contentView] addSubview: field];
+  firstLabel = [[label cell] titleRectForBounds: [label bounds]];
+  firstField = [[field cell] titleRectForBounds: [field bounds]];
+
+  QuirkProbeTextMeasures = 0;
+  QuirkProbeOriginalSizeWithAttributes = method_setImplementation (method, (IMP)QuirkProbeCountingSizeWithAttributes);
+  for (i = 0; i < 50; i++)
+    {
+      labelRect = [[label cell] titleRectForBounds: [label bounds]];
+      fieldRect = [[field cell] titleRectForBounds: [field bounds]];
+      steady = steady && NSEqualRects (labelRect, firstLabel) && NSEqualRects (fieldRect, firstField);
+    }
+  method_setImplementation (method, QuirkProbeOriginalSizeWithAttributes);
+  measures = QuirkProbeTextMeasures;
+  [window orderOut: nil];
+
+  if (measures == 0 && steady)
+    {
+      [self pass: @"title-rect-measures"
+          detail: [NSString stringWithFormat: @"50 title rects each of a one-line wrapping label and a field: "
+                             @"%ld text measurements (want 0), rects unchanged", measures]];
+    }
+  else
+    {
+      [self fail: @"title-rect-measures"
+          detail: [NSString stringWithFormat: @"50 title rects each of a one-line wrapping label and a field: "
+                             @"%ld text measurements (want 0), rects %@", measures, steady ? @"unchanged" : @"changed"]];
+    }
+}
+
 - (void) checkSegmentedSelection
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segments"];
@@ -11099,6 +11162,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarPriorityOverflow];
       [self checkSegmentedSelection];
       [self checkSegmentDrawLeak];
+      [self checkTitleRectMeasures];
       [self checkSegmentSeparator];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
@@ -11210,6 +11274,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkToolbarPriorityOverflow];
   [self checkSegmentedSelection];
   [self checkSegmentDrawLeak];
+  [self checkTitleRectMeasures];
   [self checkSegmentSeparator];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
