@@ -85,6 +85,10 @@
 <kind element="entry-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
 <!-- An action row's keyboard focus (Trellis bd0a6da): the same ring as
      an entry row's, following the list's outer corners. -->
+<!-- AdwComboRow: a pop-up at a list-row's or switch-row's end shows its
+     value and a down arrow with no button fill (Trellis 0.14, 6e8cdaeb;
+     the theme draws GSThemeStyle "flat" pop-ups from 0.1.0-alpha28). -->
+<kind element="popup" name="row">-tr-theme-style: flat</kind>
 <kind element="list-row" name="focus">outline: 2px solid -tr-system(keyboardFocusIndicatorColor, AccentColor); outline-offset: -2px</kind>
 <!-- libadwaita's type styles, against the theme's 14.67px (11pt) body:
      title is .title-1 (181%, heavy), subtitle .title-2 (136%),
@@ -173,6 +177,15 @@
   .adw-list-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 2px; }
   .adw-list-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-list-row-meta { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  /* By where the row is used ({context}, Trellis 0.14): in a preferences
+     group a meta is AdwActionRow's suffix value, body size ("18 December
+     2026, 3:28 PM"); in a row-list it stays a small timestamp. A group row
+     that opens something (action=) ends in go-next, as GNOME Settings'
+     rows; a row-list row doesn't. */
+  .adw-list-row-meta-in-group { font-size: var(--tr-font-size); }
+  .adw-list-row-chevron { display: none; width: 16px; height: 16px; color: -tr-system(dimTextColor, GrayText); }
+  .adw-list-row-chevron-in-group { display: flex; }
+  .adw-list-row-chevron-act- { display: none; }
   /* detail (Trellis 5e9ff8a): a wrapping row under the subtitle, for
      tags, lined up with the title as Geary's chips under a subject.
      libadwaita's rows have no such part. */
@@ -239,6 +252,9 @@
   .adw-banner-title { font-weight: bold; flex-shrink: 0; color: -tr-system(bannerTextColor, CanvasText); }
   .adw-banner-text { flex-shrink: 1; min-width: 120px; text-align: center; color: -tr-system(bannerTextColor, CanvasText); }
   .adw-banner-actions { gap: 6px; margin-left: auto; }
+  /* AdwBanner is a strip across the window's top; inside a page's content
+     GNOME uses a rounded callout instead ({context}, Trellis 0.14). */
+  .adw-banner-in-page { border-radius: 12px; }
   .adw-banner-warning { background-color: -tr-system(warningBackgroundColor, -tr-warning-background); }
   .adw-banner-warning .adw-banner-text { color: -tr-system(warningTextColor, -tr-warning-text); }
   /* kind="error", as kind="warning": libadwaita's error colours (it has
@@ -389,7 +405,7 @@
   <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
   <prop name="text" type="string" default=""/>
   <prop name="title" type="string" default=""/>
-  <row class="adw-banner adw-banner-{kind}">
+  <row class="adw-banner adw-banner-{kind} adw-banner-in-{context}">
     <!-- AdwBanner has one line of text: a title, when given, leads it in
          bold (Trellis hides the label when it's empty). -->
     <row class="adw-banner-body">
@@ -423,8 +439,9 @@
   <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
     <row class="adw-list-row-start"><label class="adw-list-row-icon adw-list-row-icon-{icon}" icon="{icon}"/><slot name="start"/></row>
     <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label><row class="adw-list-row-detail"><slot name="detail"/></row></column>
-    <label class="adw-list-row-meta">{meta}</label>
+    <label class="adw-list-row-meta adw-list-row-meta-in-{context}">{meta}</label>
     <row class="adw-list-row-end"><slot name="end"/></row>
+    <label class="adw-list-row-chevron adw-list-row-chevron-in-{context} adw-list-row-chevron-act-{action}" icon="chevron-right"/>
   </row>
 </component>
 
