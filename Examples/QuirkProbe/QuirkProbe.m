@@ -3302,8 +3302,11 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
 
   detail = [NSString stringWithFormat: @"r+g+b: window %lu, unselected segment %lu, selected %lu",
     (unsigned long)background, (unsigned long)fills[0], (unsigned long)fills[1]];
-  if (labs ((long)fills[1] - (long)fills[0]) >= 60
-    && labs ((long)fills[1] - (long)background) > labs ((long)fills[0] - (long)background))
+  /* libadwaita 1.7's toggle group: the selected toggle is raised, lighter
+     than the trough round it (white, or white at 20% in the dark palette),
+     and the trough itself stands apart from the window. */
+  if ((long)fills[1] - (long)fills[0] >= 40
+    && labs ((long)fills[0] - (long)background) >= 15)
     {
       [self pass: @"segment-selected-visible" detail: detail];
     }
@@ -3313,11 +3316,10 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
-/* Between two unselected segments, libadwaita's linked buttons overlap
-   by 1px, and their translucent fills over each other read as a
-   separator: one column, the fill taken 10-30 (of 255) further from the
-   window (darker in the light palette, lighter in the dark). High
-   contrast's is the outline, the foreground at 50%: further still. */
+/* Between two unselected toggles, libadwaita's toggle group draws a
+   separator: one column, the foreground at 15% over the trough, so 10-30
+   (of 255) further from the window (darker in the light palette, lighter
+   in the dark). High contrast's is at 50%: further still. */
 - (void) checkSegmentSeparator
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segment Separator"];
