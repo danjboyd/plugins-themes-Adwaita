@@ -4804,6 +4804,20 @@ GnomeThemeRecordSegmentFrame(NSSegmentedCell *cell, NSInteger segmentIndex, NSRe
                                   ceil (textSize.height));
         }
 
+      /* Too wide for its segment: cut short with an ellipsis on one line,
+         as GTK's toggle labels, instead of wrapping its second word out of
+         sight ("Unread" for "Unread Messages"). */
+      if (ceil (textSize.width) > availableWidth)
+        {
+          label = GnomeThemeTruncatedTitle (label, attributes, availableWidth, NSLineBreakByTruncatingTail);
+          textSize = [label sizeWithAttributes: attributes];
+          drawWidth = MIN (availableWidth, ceil (textSize.width));
+          textFrame = NSMakeRect (floor (NSMidX (frame) - (drawWidth / 2.0)),
+                                  floor (NSMidY (frame) - (textSize.height / 2.0)),
+                                  drawWidth,
+                                  ceil (textSize.height));
+        }
+
       if (view != nil)
         {
           textFrame = [view centerScanRect: textFrame];
