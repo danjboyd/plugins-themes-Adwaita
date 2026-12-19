@@ -9643,6 +9643,61 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     }
 }
 
+/* WCAG relative luminance of a calibrated RGB colour. */
+static double
+QuirkProbeLuminance (NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  double c[3] = { [rgb redComponent], [rgb greenComponent], [rgb blueComponent] };
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      c[i] = c[i] <= 0.04045 ? c[i] / 12.92 : pow ((c[i] + 0.055) / 1.055, 2.4);
+    }
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+static double
+QuirkProbeWCAGContrast (NSColor *a, NSColor *b)
+{
+  double la = QuirkProbeLuminance (a), lb = QuirkProbeLuminance (b);
+
+  return (MAX (la, lb) + 0.05) / (MIN (la, lb) + 0.05);
+}
+
+/* A selected sidebar row's count (the role pack's nav-item badge) is dim
+   text on the selected shade: libadwaita's dim opacity over that shade,
+   3:1 and more (GNOME's own is 3.05:1 in light), where dimTextColor, made
+   over the window, gave 2.7:1 (the stock-Trellis audit). */
+- (void) checkSidebarSelectedDim
+{
+  NSColorList *colors = [[GSTheme theme] colors];
+  NSColor *shade = [colors colorWithKey: @"sidebarSelectedColor"];
+  NSColor *dim = [colors colorWithKey: @"sidebarSelectedDimTextColor"];
+  NSColor *windowDim = [colors colorWithKey: @"dimTextColor"];
+  double contrast, before;
+  NSString *detail;
+
+  if (shade == nil || windowDim == nil)
+    {
+      [self skip: @"sidebar-selected-dim" detail: @"no role-pack sidebar colours in this theme"];
+      return;
+    }
+  contrast = dim != nil ? QuirkProbeWCAGContrast (dim, shade) : 0.0;
+  before = QuirkProbeWCAGContrast (windowDim, shade);
+  detail = [NSString stringWithFormat: @"count on the selected row %.2f:1 (want 3:1 or more); dimTextColor there %.2f:1",
+    contrast, before];
+  if (dim != nil && contrast >= 3.0)
+    {
+      [self pass: @"sidebar-selected-dim" detail: detail];
+    }
+  else
+    {
+      [self fail: @"sidebar-selected-dim" detail: detail];
+    }
+}
+
 - (void) checkPaletteLookup
 {
   typedef NSColor *(*LookupFunction)(GSTheme *, NSString *, NSColor *);
@@ -11118,6 +11173,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkTableBackground];
   [self checkContentBackground];
   [self checkPaletteLookup];
+  [self checkSidebarSelectedDim];
   [self checkTableSelection];
   [self checkPopUpMenuArrowImage];
   [self checkPopUpTitleTruncation];
@@ -11249,6 +11305,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkTableBackground];
   [self checkContentBackground];
   [self checkPaletteLookup];
+  [self checkSidebarSelectedDim];
   [self checkTableSelection];
   [self checkPopUpMenuArrowImage];
   [self checkPopUpTitleTruncation];

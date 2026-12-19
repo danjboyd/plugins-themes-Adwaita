@@ -479,6 +479,12 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
   [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
   [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
   [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];
+  /* Dim text on it (a selected sidebar row's count): libadwaita's dim
+     opacity over the selected shade, as listRowSelectedDimTextColor, not
+     dimTextColor (made over the window), which came out 2.7:1 there. */
+  [colors setColor: [[sidebar blendedColorWithFraction: 0.1 ofColor: text]
+                      blendedColorWithFraction: (highContrast ? 0.8 : 0.55) ofColor: text]
+            forKey: @"sidebarSelectedDimTextColor"];
   /* AdwToast: a dark pill in both styles, white text. */
   [colors setColor: (dark ? GnomeThemeColorFromHex (@"#48484d") : GnomeThemeColorFromHex (@"#303034"))
             forKey: @"toastBackgroundColor"];

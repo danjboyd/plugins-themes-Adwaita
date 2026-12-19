@@ -328,6 +328,9 @@
   .adw-nav-item-badge-box { flex-shrink: 0; }
   .adw-nav-item-key { flex-shrink: 0; }
   .adw-nav-item-badge { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
+  /* On the selected row's shade: libadwaita's dim opacity over that shade
+     (3:1 and more, as GNOME's; dimTextColor there was 2.7:1). */
+  .adw-nav-item-selected-yes .adw-nav-item-badge { color: -tr-system(sidebarSelectedDimTextColor, GrayText); }
   .adw-nav-item-badge- { display: none; }
   /* badge-kind="accent" (a count that needs you, Trellis 023225a): the
      badge of libadwaita's AdwIndicatorBin with .needs-attention, an
