@@ -67,6 +67,23 @@ static const NSTimeInterval QuirkProbeSettleDelay = 0.8;
 @interface QuirkProbeDestructiveCell : NSButtonCell
 @end
 
+/* NSTextAlignment as the libs-gui this probe runs with numbers it: libs-gui
+   after 0.32 numbers centre and right as AppKit does (1 and 2), 0.32 the
+   other way round, so a constant compiled in from 0.32's headers means
+   "centre" to a newer libs-gui (an app's bundled one, say). The theme
+   decides the same way (GnomeThemeUsesAppKitAlignments). */
+static NSTextAlignment
+QuirkProbeRightAlignment (void)
+{
+  return [NSParagraphStyle version] >= 4 ? (NSTextAlignment)2 : (NSTextAlignment)1;
+}
+
+static NSTextAlignment
+QuirkProbeCenterAlignment (void)
+{
+  return [NSParagraphStyle version] >= 4 ? (NSTextAlignment)1 : (NSTextAlignment)2;
+}
+
 @implementation QuirkProbeDestructiveCell
 - (BOOL) hasDestructiveAction
 {
@@ -2235,7 +2252,7 @@ QuirkProbeIsWhiteText (NSUInteger red, NSUInteger green, NSUInteger blue)
   [custom setBackgroundColor: [NSColor darkGrayColor]];
   [custom setTextColor: [NSColor whiteColor]];
   [custom setDrawsBackground: YES];
-  [custom setAlignment: NSCenterTextAlignment];
+  [custom setAlignment: QuirkProbeCenterAlignment ()];
   [custom setFont: [NSFont boldSystemFontOfSize: 0]];
   [custom setEditable: NO];
   [custom setSelectable: NO];
@@ -5257,7 +5274,7 @@ static NSString *QuirkProbeOverflowShown = nil;
   [trailing setButtonType: NSSwitchButton];
   [trailing setTitle: @"Command"];
   [trailing setImagePosition: NSImageRight];
-  [trailing setAlignment: NSRightTextAlignment];
+  [trailing setAlignment: QuirkProbeRightAlignment ()];
   [view addSubview: trailing];
 
   [titleCell setFont: [NSFont systemFontOfSize: 12]];
@@ -7411,7 +7428,7 @@ QuirkProbeHeaderInkRuns (NSBitmapImageRep *rep, NSRect columnRect)
       NSRange arrow, title;
       NSRect column;
 
-      [[narrow headerCell] setAlignment: right ? NSRightTextAlignment : NSLeftTextAlignment];
+      [[narrow headerCell] setAlignment: right ? QuirkProbeRightAlignment () : NSLeftTextAlignment];
       [header setNeedsDisplay: YES];
       [window display];
       rep = QuirkProbeRender (header);
