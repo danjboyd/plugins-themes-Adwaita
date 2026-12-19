@@ -6328,7 +6328,15 @@ GnomeThemeIsDropDownComboBox(id view)
         }
       else if (GnomeThemeButtonCellHasAccentStyle (cell))
         {
-          textColor = [[NSColor selectedControlTextColor] colorWithAlphaComponent: 0.5];
+          /* libadwaita's disabled .suggested-action is the whole button at
+             half opacity, label included: white half over the window, as
+             the bezel's blue. Opaque, as libs-gui draws a disabled cell's
+             title without its colour's alpha. */
+          textColor = GnomeThemeBlend ([NSColor selectedControlTextColor],
+                                       GnomeThemeColor (GnomeThemeActiveTheme (),
+                                                        @"windowBackgroundColor",
+                                                        [NSColor windowBackgroundColor]),
+                                       0.5);
         }
       else if (enabled && [[cell attributedTitle] length] > 0)
         {

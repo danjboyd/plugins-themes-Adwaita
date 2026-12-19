@@ -9752,12 +9752,13 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
    as libadwaita's .suggested-action, #3584e4 with a white title, without
    becoming the window's default button. A toolbar-style (textured) one is
    filled too, as .suggested-action in a header bar; pressed, the blue
-   darkened; disabled, the blue at half opacity over the window. */
+   darkened; disabled, the blue at half opacity over the window, and the
+   title too (the whole button at 0.5): white half over the window. */
 - (void) checkAccentButtons
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 560, 80) title: @"Probe Accent Buttons"];
   NSButton *buttons[4];
-  NSUInteger fill[4][3], titleRGB[3] = { 0, 0, 0 }, windowRGB[3];
+  NSUInteger fill[4][3], titleRGB[3] = { 0, 0, 0 }, disabledTitleRGB[3] = { 0, 0, 0 }, windowRGB[3];
   NSView *frameView;
   NSBitmapImageRep *rep;
   NSRect inWindow;
@@ -9803,6 +9804,11 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
         {
           titleRGB[0] = rgb[0]; titleRGB[1] = rgb[1]; titleRGB[2] = rgb[2];
         }
+      QUIRK_PROBE_SAMPLE (buttons[3], x, 17, rgb);
+      if (rgb[0] + rgb[1] + rgb[2] > disabledTitleRGB[0] + disabledTitleRGB[1] + disabledTitleRGB[2])
+        {
+          disabledTitleRGB[0] = rgb[0]; disabledTitleRGB[1] = rgb[1]; disabledTitleRGB[2] = rgb[2];
+        }
     }
 #undef QUIRK_PROBE_SAMPLE
   [window orderOut: nil];
@@ -9811,15 +9817,19 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     unsigned int pressed = ((0x35 * 82 / 100) << 16) | ((0x84 * 82 / 100) << 8) | (0xe4 * 82 / 100);
     unsigned int disabled = (((0x35 + windowRGB[0]) / 2) << 16) | (((0x84 + windowRGB[1]) / 2) << 8)
       | ((0xe4 + windowRGB[2]) / 2);
+    unsigned int disabledTitle = (((0xff + windowRGB[0]) / 2) << 16) | (((0xff + windowRGB[1]) / 2) << 8)
+      | ((0xff + windowRGB[2]) / 2);
 
     ok = QuirkProbeNear (fill[0], 0x3584e4, 1) && QuirkProbeNear (fill[1], 0x3584e4, 1)
       && QuirkProbeNear (fill[2], pressed, 2) && QuirkProbeNear (fill[3], disabled, 2)
       && titleRGB[0] >= 240 && titleRGB[1] >= 240 && titleRGB[2] >= 240
+      && QuirkProbeNear (disabledTitleRGB, disabledTitle, 8)
       && [window defaultButtonCell] == nil;
     detail = [NSString stringWithFormat: @"fill %@, toolbar style %@ (want #3584e4), pressed %@ (want #%06x), "
-      @"disabled %@ (want #%06x), title's brightest pixel %@ (want white), default button %@ (want none)",
+      @"disabled %@ (want #%06x), title's brightest pixel %@ (want white), disabled title %@ (want #%06x), "
+      @"default button %@ (want none)",
       QuirkProbeHex (fill[0]), QuirkProbeHex (fill[1]), QuirkProbeHex (fill[2]), pressed,
-      QuirkProbeHex (fill[3]), disabled, QuirkProbeHex (titleRGB),
+      QuirkProbeHex (fill[3]), disabled, QuirkProbeHex (titleRGB), QuirkProbeHex (disabledTitleRGB), disabledTitle,
       [window defaultButtonCell] == nil ? @"none" : @"set"];
   }
   if (ok)
