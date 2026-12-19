@@ -8612,6 +8612,68 @@ QuirkProbeStripedBitmap (NSInteger pixels, BOOL striped)
     }
 }
 
+/* A bordered pop-up given the "flat" style is AdwComboRow's value: no fill
+   at rest, the title and arrow drawn, its layout a bordered pop-up's. A
+   Trellis pack sets it on a pop-up at a boxed-list row's end. */
+- (void) checkFlatStylePopUp
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 260, 100) title: @"Probe Flat Pop-Up"];
+  NSPopUpButton *flat = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 54, 200, 34) pullsDown: NO]);
+  NSPopUpButton *plain = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 10, 200, 34) pullsDown: NO]);
+  NSBitmapImageRep *rep;
+  NSUInteger windowRGB[3], flatRGB[3], plainRGB[3];
+  QuirkProbeInk flatInk, plainInk, titleInk, arrowInk;
+  long flatDiff = 0, plainDiff = 0;
+  int c;
+  BOOL ok;
+  NSString *detail;
+
+  [flat addItemWithTitle: @"System"];
+  [plain addItemWithTitle: @"System"];
+  if ([flat respondsToSelector: @selector(setGSThemeStyle:)])
+    {
+      [(id)flat setGSThemeStyle: @"flat"];
+    }
+  [[window contentView] addSubview: flat];
+  [[window contentView] addSubview: plain];
+  [window orderFront: nil];
+  [window display];
+  rep = QuirkProbeRender ([window contentView]);
+  QuirkProbePixelAt (rep, 5, 5, windowRGB);
+  QuirkProbePixelAt (rep, 24, 100 - 71, flatRGB);
+  QuirkProbePixelAt (rep, 24, 100 - 27, plainRGB);
+  QuirkProbeInkBackground = windowRGB[0] + windowRGB[1] + windowRGB[2];
+  flatInk = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (20, 100 - 88, 200, 34));
+  plainInk = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (20, 100 - 44, 200, 34));
+  /* The title at the start, the arrow at the end: each drawn on its own. */
+  titleInk = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (24, 100 - 88, 130, 34));
+  arrowInk = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (180, 100 - 88, 40, 34));
+  QuirkProbeInkBackground = 750;
+  [window orderOut: nil];
+
+  for (c = 0; c < 3; c++)
+    {
+      flatDiff = MAX (flatDiff, labs ((long)flatRGB[c] - (long)windowRGB[c]));
+      plainDiff = MAX (plainDiff, labs ((long)plainRGB[c] - (long)windowRGB[c]));
+    }
+  ok = [flat isBordered] && flatDiff <= 2 && plainDiff >= 6
+    && flatInk.count > 0 && titleInk.count > 0 && arrowInk.count > 0
+    && NSEqualSizes ([flat intrinsicContentSize], [plain intrinsicContentSize]);
+  detail = [NSString stringWithFormat: @"window %@; inside the flat-style one %@ (max channel difference %ld), the plain one %@ (%ld); "
+    @"flat ink %lu px: title %lu, arrow %lu (plain %lu); same intrinsic size %@",
+    QuirkProbeHex (windowRGB), QuirkProbeHex (flatRGB), flatDiff, QuirkProbeHex (plainRGB), plainDiff, (unsigned long)flatInk.count,
+    (unsigned long)titleInk.count, (unsigned long)arrowInk.count,
+    (unsigned long)plainInk.count, NSEqualSizes ([flat intrinsicContentSize], [plain intrinsicContentSize]) ? @"yes" : @"no"];
+  if (ok)
+    {
+      [self pass: @"flat-style-popup" detail: detail];
+    }
+  else
+    {
+      [self fail: @"flat-style-popup" detail: detail];
+    }
+}
+
 /* An image view's frame (photo, grey bezel, groove) is GtkFrame's
    border: one line in the separator colour, the inside the window's. It
    was NeXT's bevels: dark and light lines, nearly invisible in the dark
@@ -11143,6 +11205,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSplitViewDividers];
   [self checkBottomTabs];
   [self checkBorderlessPopUp];
+  [self checkFlatStylePopUp];
   [self checkImageFrames];
   [self checkRulerMarks];
   [self checkPopUpArchivedArrow];
@@ -11274,6 +11337,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSplitViewDividers];
   [self checkBottomTabs];
   [self checkBorderlessPopUp];
+  [self checkFlatStylePopUp];
   [self checkImageFrames];
   [self checkRulerMarks];
   [self checkPopUpArchivedArrow];

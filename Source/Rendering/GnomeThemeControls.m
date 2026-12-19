@@ -2332,8 +2332,11 @@ GnomeThemeDrawTabLabel(NSString *label,
 
   /* A borderless pop-up button (a table's pop-up cells, mostly) is
      libadwaita's flat drop-down: no fill but while pressed. libs-gui's
-     NSPopUpButtonCell asks for its bezel whether or not it is bordered. */
-  if (popupButton && [cell isBordered] == NO)
+     NSPopUpButtonCell asks for its bezel whether or not it is bordered.
+     A pop-up given the "flat" style is the same: AdwComboRow's value and
+     arrow at the end of a boxed-list row (a Trellis pack sets it there),
+     keeping a bordered pop-up's layout. */
+  if (popupButton && ([cell isBordered] == NO || [themeStyle isEqualToString: @"flat"]))
     {
       if (highlighted && disabled == NO)
         {

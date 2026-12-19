@@ -109,6 +109,18 @@ its Adwaita look needs to differ from the fallback.
     the bar.
   - the icon names grid, list, filter, image and open-menu (fc29d95a),
     which the theme ships as GNOME images.
+- **Needs Trellis 0.14 (draft/0.13-agent-screens 665cd4fc or later):**
+  - `{context}`: a group row with `action=` ends in a chevron, as GNOME
+    Settings' rows that open a page; a row-list row doesn't. A `meta`
+    in a group is body size, as AdwActionRow's suffix value; in a
+    row-list it stays a small timestamp. A `banner` inside a `page` is a
+    rounded callout, not a strip;
+  - `<kind element="popup" name="row">`: a pop-up at a list-row's or
+    switch-row's end draws as AdwComboRow's value and down arrow, with
+    no button fill. The theme draws GSThemeStyle "flat" pop-ups from
+    the release after alpha27; on alpha27 it stays a button.
+  On older Trellis the templates show no chevron, a small meta and a
+  square banner, as before.
 - **Hover and pressed states** of sidebar and list rows come from
   Trellis's own defaults (0.14 line), not the pack.
 
@@ -126,6 +138,15 @@ its Adwaita look needs to differ from the fallback.
   no shaping). Trellis lists both in `docs/known-issues.md`.
 
 ## Known gaps
+
+- **Stock-Trellis audit (2026-12-18):** Trellis's stock gallery, compared
+  with GNOME Settings and Contacts (libadwaita 1.7.6), found seven
+  shortfalls. Five are fixed:
+  - the pack's combo row, chevrons, meta sizes and banner, above;
+  - two in Trellis 665cd4fc: entry-row fields without an id, and box
+    shadows clipped at the sides.
+  Segmented controls as GNOME 48's toggle group are PR #168. Still open:
+  the selected sidebar row's dim count (2.7:1, lint warns below 3:1).
 
 - **Small text and text scaling:** captions, subtitles and meta use a
   fixed 12px (`--tr-small-font-size`), so at 125% only body text grows.
