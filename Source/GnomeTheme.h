@@ -40,6 +40,10 @@ void GnomeThemeForgetOriginalMethods(void);
 NSTextAlignment GnomeThemeCenterTextAlignment(void);
 NSTextAlignment GnomeThemeRightTextAlignment(void);
 
+/* `title` cut short with an ellipsis to fit `width` (at its head or middle
+   when `mode` says so, at its end otherwise), as GTK's labels. */
+NSString *GnomeThemeTruncatedTitle(NSString *title, NSDictionary *attributes, CGFloat width, NSLineBreakMode mode);
+
 /* YES for the application-name item GNUstep puts first in a horizontal
    (NSWindows95InterfaceStyle) main menu (see -organizeMenu:isHorizontal:). The
    theme draws it as a GNOME main-menu icon instead of the app's name. */

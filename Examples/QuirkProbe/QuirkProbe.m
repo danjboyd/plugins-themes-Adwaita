@@ -3370,6 +3370,51 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* A label wider than its segment is cut short with an ellipsis on one
+   line, as GTK's toggle labels: "Unread Messages" in a 120pt segment
+   shows "Unread Mess...", not "Unread" with "Messages" wrapped below the
+   segment out of sight. */
+- (void) checkSegmentLabelTruncates
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segment Labels"];
+  NSSegmentedControl *control = AUTORELEASE ([[NSSegmentedControl alloc] initWithFrame: NSMakeRect (20, 20, 240, 34)]);
+  NSBitmapImageRep *rep;
+  NSUInteger background, savedBackground = QuirkProbeInkBackground;
+  QuirkProbeInk wide, narrow;
+  NSString *detail;
+
+  [control setSegmentCount: 2];
+  [control setLabel: @"Unread Messages" forSegment: 0];
+  [control setWidth: 120 forSegment: 0];
+  [control setLabel: @"Attachments" forSegment: 1];
+  [control setWidth: 60 forSegment: 1];
+  [[window contentView] addSubview: control];
+  [window orderFront: nil];
+  [window display];
+  rep = QuirkProbeRender (control);
+  background = QuirkProbeMeasureIn (rep, QuirkProbeIsAnyPixel, NSMakeRect (8, 5, 2, 2)).darkest;
+  QuirkProbeInkBackground = background;
+  /* Clear of the segments' edges, which high contrast outlines. */
+  wide = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (4, 4, 112, NSHeight ([control bounds]) - 8));
+  narrow = QuirkProbeMeasureIn (rep, QuirkProbeIsInk, NSMakeRect (124, 4, 52, NSHeight ([control bounds]) - 8));
+  QuirkProbeInkBackground = savedBackground;
+  [self saveWindow: window named: @"segment-labels"];
+  [window orderOut: nil];
+
+  detail = [NSString stringWithFormat: @"\"Unread Messages\" in 120pt: ink %ld wide from x %ld (want at least 88); "
+    @"\"Attachments\" in 60pt: ink %ld wide from x %ld (want inside 123 to 177)",
+    (long)wide.width, (long)wide.minX, (long)narrow.width, (long)narrow.minX];
+  if (wide.count > 0 && wide.width >= 88
+    && narrow.count > 0 && narrow.minX >= 123 && narrow.minX + narrow.width <= 177)
+    {
+      [self pass: @"segment-label-truncates" detail: detail];
+    }
+  else
+    {
+      [self fail: @"segment-label-truncates" detail: detail];
+    }
+}
+
 /* Boxes as libadwaita's: a separator box is GtkSeparator, a line from the
    window towards the text by 10 to 40 (high contrast: at least 40); an
    untitled line-border box is a card, filled lighter than the window with
@@ -11100,6 +11145,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkSegmentedSelection];
       [self checkSegmentDrawLeak];
       [self checkSegmentSeparator];
+      [self checkSegmentLabelTruncates];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
       [self checkMenuSeparatorAndShortcut];
@@ -11211,6 +11257,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSegmentedSelection];
   [self checkSegmentDrawLeak];
   [self checkSegmentSeparator];
+  [self checkSegmentLabelTruncates];
       [self checkSegmentedDisabled];
       [self checkHeaderBarSegmentedDisabled];
   [self checkMenuSeparatorAndShortcut];

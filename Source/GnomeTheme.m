@@ -307,7 +307,7 @@ GnomeThemeDrawApplicationMenuIcon(NSRect rect, NSColor *color)
 /* `title` cut short with an ellipsis to fit `width`: at its head or middle
    when `mode` says so, at its end otherwise (wrapping and clipping too, as
    GTK's labels in buttons). */
-static NSString *
+NSString *
 GnomeThemeTruncatedTitle(NSString *title, NSDictionary *attributes, CGFloat width, NSLineBreakMode mode)
 {
   NSString *ellipsis = [NSString stringWithFormat: @"%C", (unichar)0x2026];
