@@ -1042,6 +1042,7 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 - (void) skip: (NSString *)ident detail: (NSString *)detail;
 - (void) saveWindow: (NSWindow *)window named: (NSString *)name;
 - (NSWindow *) windowWithFrame: (NSRect)frame title: (NSString *)title;
+- (NSWindow *) resizableWindowWithFrame: (NSRect)frame title: (NSString *)title;
 - (NSTextField *) labelWithText: (NSString *)text frame: (NSRect)frame;
 - (NSImage *) magentaImage;
 - (void) checkPrimaryMenuInMenuBar;
@@ -3401,6 +3402,22 @@ QuirkProbeGSettings (NSArray *arguments)
   return window;
 }
 
+/* As -windowWithFrame:title:, resizable: libs-gui restores a saved size
+   only for a resizable window. */
+- (NSWindow *) resizableWindowWithFrame: (NSRect)frame title: (NSString *)title
+{
+  NSWindow *window = [[NSWindow alloc] initWithContentRect: frame
+                                                 styleMask: NSTitledWindowMask | NSResizableWindowMask
+                                                   backing: NSBackingStoreBuffered
+                                                     defer: NO];
+
+  [window setTitle: title];
+  [window setReleasedWhenClosed: NO];
+  [_windows addObject: window];
+  RELEASE (window);
+  return window;
+}
+
 - (NSTextField *) labelWithText: (NSString *)text frame: (NSRect)frame
 {
   NSTextField *label = [[NSTextField alloc] initWithFrame: frame];
@@ -4929,6 +4946,111 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
   else
     {
       [self fail: @"header-bar-subtitle" detail: detail];
+    }
+}
+
+/* Field n (0-3) of a window frame string, scanned as libs-gui's
+   -setFrameFromString: scans it; *ok is NO if it or an earlier one is
+   missing. */
+static CGFloat
+QuirkProbeFrameStringField(NSString *string, NSUInteger n, BOOL *ok)
+{
+  NSScanner *scanner;
+  NSUInteger i;
+  int value = 0;
+
+  *ok = NO;
+  if ([string isKindOfClass: [NSString class]] == NO || n > 3)
+    {
+      return 0.0;
+    }
+  scanner = [NSScanner scannerWithString: string];
+  for (i = 0; i <= n; i++)
+    {
+      if ([scanner scanInt: &value] == NO)
+        {
+          return 0.0;
+        }
+    }
+  *ok = YES;
+  return value;
+}
+
+/* A toolbar held in the header bar takes no row, so it's part of the
+   window's saved frame: a window saved at 400pt comes back at 400pt,
+   whether it restores before its toolbar goes up (as an app that names
+   its autosave frame first) or after (as NSWindowController). libs-gui
+   took a shown toolbar's height off when saving, which lost 46pt a
+   launch for a toolbar in the bar (gnustep-cssbox's report). The toolbar
+   is named as a Trellis <window-header>'s is, which is always in the bar. */
+- (void) checkHeaderBarToolbarAutosave
+{
+  QuirkProbeDragToolbarDelegate *delegate;
+  NSWindow *saver, *first, *after;
+  NSToolbar *toolbar;
+  NSString *saved, *detail;
+  CGFloat savedHeight, firstHeight, afterHeight;
+  BOOL inBar, savedRead, firstRestored, afterRestored;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-toolbar-autosave" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  delegate = AUTORELEASE ([QuirkProbeDragToolbarDelegate new]);
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+
+  saver = [self resizableWindowWithFrame: NSMakeRect (200, 200, 500, 300) title: @"Probe Toolbar Autosave"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave"]);
+  [toolbar setDelegate: delegate];
+  [saver setToolbar: toolbar];
+  [saver orderFront: nil];
+  [saver display];
+  {
+    NSView *frameView = [[saver contentView] superview];
+
+    inBar = [frameView respondsToSelector: @selector(holdsToolbarInBar)]
+      && [(id)frameView holdsToolbarInBar];
+  }
+  [saver setFrame: NSMakeRect (200, 150, 500, 400) display: YES];
+  [saver saveFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  saved = [[NSUserDefaults standardUserDefaults] stringForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+  savedHeight = QuirkProbeFrameStringField (saved, 3, &savedRead);
+  [saver orderOut: nil];
+
+  /* Restored first, its toolbar put up after. */
+  first = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Toolbar Autosave 2"];
+  firstRestored = [first setFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave2"]);
+  [toolbar setDelegate: delegate];
+  [first setToolbar: toolbar];
+  [first orderFront: nil];
+  [first display];
+  firstHeight = NSHeight ([first frame]);
+  [first orderOut: nil];
+
+  /* Its toolbar up first, restored after. */
+  after = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Toolbar Autosave 3"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave3"]);
+  [toolbar setDelegate: delegate];
+  [after setToolbar: toolbar];
+  [after orderFront: nil];
+  [after display];
+  afterRestored = [after setFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  afterHeight = NSHeight ([after frame]);
+  [after orderOut: nil];
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+
+  detail = [NSString stringWithFormat: @"toolbar in the bar: %@; saved at 400: \"%@\"%@; restored before the toolbar %g%@, after it %g%@",
+    inBar ? @"yes" : @"no", saved, savedRead ? @"" : @" (unreadable)",
+    firstHeight, firstRestored ? @"" : @" (not restored)", afterHeight, afterRestored ? @"" : @" (not restored)"];
+  if (inBar && savedRead && firstRestored && afterRestored && fabs (savedHeight - 400) < 0.5 && fabs (firstHeight - 400) < 0.5 && fabs (afterHeight - 400) < 0.5)
+    {
+      [self pass: @"header-bar-toolbar-autosave" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-toolbar-autosave" detail: detail];
     }
 }
 
@@ -17160,6 +17282,7 @@ QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double
   [self checkHeaderBarToolbar];
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
+  [self checkHeaderBarToolbarAutosave];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
@@ -17297,6 +17420,7 @@ QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double
   [self checkHeaderBarToolbar];
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
+  [self checkHeaderBarToolbarAutosave];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
