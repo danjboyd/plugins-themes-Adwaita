@@ -74,20 +74,29 @@ static const NSTimeInterval QuirkProbeSettleDelay = 0.8;
 }
 @end
 
-/* Whether the run has GNOME's primary menu: -GnomeThemeMenuStyle primary,
-   or no menu style at all with -ProbeMenuDefault YES (the theme's
-   default). */
+/* Whether the run has GNOME's primary menu, decided as the theme decides
+   it (GnomeThemeUsesPrimaryMenu): the GnomeThemeMenuStyle default, then
+   the app's Info.plist, then the theme's own default, the primary menu.
+   With no style given the probe used to assume the menu bar, which was
+   right before alpha21 made ☰ the default; run straight, without the
+   harness's -GnomeThemeMenuStyle menubar, it then failed menubar-overflow
+   and window-types. -ProbeMenuDefault YES still means the default. */
 static BOOL
 QuirkProbeUsesPrimaryMenu(void)
 {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
   NSString *style = [defaults stringForKey: @"GnomeThemeMenuStyle"];
+  id declared = [[[NSBundle mainBundle] infoDictionary] objectForKey: @"GnomeThemeMenuStyle"];
 
+  if (style == nil && [declared isKindOfClass: [NSString class]])
+    {
+      style = declared;
+    }
   if (style == nil)
     {
-      return [defaults boolForKey: @"ProbeMenuDefault"];
+      return YES;
     }
-  return [style isEqualToString: @"primary"];
+  return [style caseInsensitiveCompare: @"menubar"] != NSOrderedSame;
 }
 
 /* A scroll view that says it has a vertical scroller even when its autohiding
@@ -5370,6 +5379,10 @@ static BOOL QuirkProbeEscapeNeededClick = NO;
    check then proves nothing about Escape. */
 static BOOL QuirkProbeEscapePressed = NO;
 static NSRect QuirkProbePrimaryFrame;
+/* Menu windows already on screen when ☰ is clicked: not the primary
+   menu, whatever they show. Their titles go in the detail. */
+static NSMutableArray *QuirkProbeMenusBefore = nil;
+static NSMutableArray *QuirkProbeStaleMenus = nil;
 /* The menus a menu bar click showed, seen from inside its tracking loop. */
 static NSString *QuirkProbeMenuBarOpen = nil;
 static BOOL QuirkProbeMenuBarItemPicked = NO;
@@ -5897,6 +5910,24 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
     {
       NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
 
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && QuirkProbeMenusBefore != nil
+        && [QuirkProbeMenusBefore indexOfObjectIdenticalTo: window] != NSNotFound)
+        {
+          [QuirkProbeStaleMenus addObject: [NSString stringWithFormat: @"%@ (%@)",
+            [[[menuView menu] itemArray] valueForKey: @"title"], NSStringFromRect ([window frame])]];
+          continue;
+        }
+      /* A submenu the pointer opened (it rests wherever the display's
+         owner left it unless -ProbeOwnsDisplay moved it away): not ☰'s menu. */
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] supermenu] != nil
+        && [[[menuView menu] supermenu] attachedMenu] == [menuView menu])
+        {
+          [QuirkProbeStaleMenus addObject: [NSString stringWithFormat: @"submenu %@ (%@)",
+            [[[menuView menu] itemArray] valueForKey: @"title"], NSStringFromRect ([window frame])]];
+          continue;
+        }
       if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO)
         {
           NSEnumerator *items = [[[menuView menu] itemArray] objectEnumerator];
@@ -5989,6 +6020,20 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
                                      clickCount: 1
                                        pressure: 0.0]
            atStart: NO];
+  ASSIGN (QuirkProbeMenusBefore, [NSMutableArray array]);
+  ASSIGN (QuirkProbeStaleMenus, [NSMutableArray array]);
+  {
+    NSEnumerator *before = [[NSApp windows] objectEnumerator];
+    NSWindow *w;
+
+    while ((w = [before nextObject]) != nil)
+      {
+        if ([w isVisible] && QuirkProbeFindViewOfClass ([w contentView], [NSMenuView class]) != nil)
+          {
+            [QuirkProbeMenusBefore addObject: w];
+          }
+      }
+  }
   [self after: 0.3 perform: @selector(inspectPrimaryMenu:) mode: NSEventTrackingRunLoopMode];
   [barButton mouseDown: click];
   {
@@ -6005,6 +6050,13 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
   detail = [NSString stringWithFormat: @"menu %@ at %@, the button's right edge at %g",
     [QuirkProbePrimaryTitles componentsJoinedByString: @" | "], NSStringFromRect (QuirkProbePrimaryFrame),
     [_controlsWindow convertBaseToScreen: NSMakePoint (NSMaxX (buttonInWindow) - 6, 0)].x];
+  if ([QuirkProbeStaleMenus count] > 0)
+    {
+      detail = [detail stringByAppendingFormat: @"; not counted: %@",
+        [QuirkProbeStaleMenus componentsJoinedByString: @", "]];
+    }
+  DESTROY (QuirkProbeMenusBefore);
+  DESTROY (QuirkProbeStaleMenus);
   /* Escape closes it. */
   {
     NSTimer *fallback;
