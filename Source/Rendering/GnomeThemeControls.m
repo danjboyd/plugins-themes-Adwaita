@@ -2699,10 +2699,14 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
         [outline stroke];
         [NSGraphicsContext restoreGraphicsState];
       }
-    if (selected)
+    /* The raised toggle sits 3px inside the segment; a segment 6px or
+       less across either way has no room for it (NSInsetRect doesn't stop
+       at zero, and a negative rect fills outside the segment). Its radius
+       is clamped to the toggle's width too, by GnomeThemeRoundedPath. */
+    if (selected && NSWidth (cellFrame) > 6.0 && NSHeight (cellFrame) > 6.0)
       {
         NSRect toggle = NSInsetRect (cellFrame, 3.0, 3.0);
-        CGFloat toggleRadius = MIN (6.0, floor (NSHeight (toggle) / 2.0));
+        CGFloat toggleRadius = MIN (6.0, floor (MIN (NSWidth (toggle), NSHeight (toggle)) / 2.0));
 
         if (disabled == NO && dark == NO)
           {
