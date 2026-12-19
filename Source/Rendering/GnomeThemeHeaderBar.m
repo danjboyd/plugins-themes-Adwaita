@@ -2679,3 +2679,93 @@ GnomeThemeWindowSetSubtitle(id self, SEL _cmd, NSString *subtitle)
     }
 }
 @end
+
+/* A window's saved frame (-saveFrameUsingName:, a frame autosave name)
+   leaves out a shown toolbar's height, and -setFrameFromString: adds it
+   back if the toolbar is shown then. That round-trips while the toolbar
+   has a row of its own: -setToolbar: grows the window by it. A toolbar
+   held in the header bar takes no row, and nothing grows the window, so
+   every save lost its height (46 px) and an app that names its autosave
+   frame before its toolbar shrank by it at each launch (gnustep-cssbox's
+   report: Trellis's All projects window). For a toolbar in the bar both
+   sides now count it as part of the window, which it is. */
+static CGFloat
+GnomeThemeToolbarHeightInBar(NSWindow *window)
+{
+  NSToolbar *toolbar = [window toolbar];
+  NSView *frameView = [[window contentView] superview];
+
+  if (toolbar == nil || [toolbar isVisible] == NO
+    || [frameView respondsToSelector: @selector(holdsToolbarInBar)] == NO
+    || [(id)frameView holdsToolbarInBar] == NO)
+    {
+      return 0.0;
+    }
+  return NSHeight ([[toolbar _toolbarView] frame]);
+}
+
+/* The frame string with its height changed by delta (and its y the other
+   way, the top edge staying put); the rest as it was. */
+static NSString *
+GnomeThemeFrameStringAdjusted(NSString *string, CGFloat delta)
+{
+  NSMutableArray *fields = [[[string componentsSeparatedByString: @" "] mutableCopy] autorelease];
+  NSMutableArray *values = [NSMutableArray array];
+  NSUInteger i;
+
+  for (i = 0; i < [fields count] && [values count] < 4; i++)
+    {
+      if ([[fields objectAtIndex: i] length] > 0)
+        {
+          [values addObject: [NSNumber numberWithUnsignedInteger: i]];
+        }
+    }
+  if ([values count] < 4)
+    {
+      return string;
+    }
+  {
+    NSUInteger yIndex = [[values objectAtIndex: 1] unsignedIntegerValue];
+    NSUInteger hIndex = [[values objectAtIndex: 3] unsignedIntegerValue];
+    int y = [[fields objectAtIndex: yIndex] intValue];
+    int h = [[fields objectAtIndex: hIndex] intValue];
+
+    [fields replaceObjectAtIndex: yIndex withObject: [NSString stringWithFormat: @"%d", (int)(y - delta)]];
+    [fields replaceObjectAtIndex: hIndex withObject: [NSString stringWithFormat: @"%d", (int)(h + delta)]];
+  }
+  return [fields componentsJoinedByString: @" "];
+}
+
+@implementation GnomeTheme (HeaderBarAutosave)
+- (NSString *) _overrideNSWindowMethod_stringWithSavedFrame
+{
+  typedef NSString *(*SavedFrameIMP)(id, SEL);
+  SavedFrameIMP originalIMP = (SavedFrameIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
+  NSString *string = originalIMP != NULL ? originalIMP (self, _cmd) : nil;
+  CGFloat inBar = GnomeThemeToolbarHeightInBar ((NSWindow *)self);
+
+  if (string != nil && inBar > 0.0)
+    {
+      string = GnomeThemeFrameStringAdjusted (string, inBar);
+    }
+  return string;
+}
+
+- (void) _overrideNSWindowMethod_setFrameFromString: (NSString *)string
+{
+  typedef void (*SetFrameFromStringIMP)(id, SEL, NSString *);
+  SetFrameFromStringIMP originalIMP
+    = (SetFrameFromStringIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
+  CGFloat inBar = GnomeThemeToolbarHeightInBar ((NSWindow *)self);
+
+  if (string != nil && inBar > 0.0)
+    {
+      /* libs-gui adds the shown toolbar's height back: take it off first. */
+      string = GnomeThemeFrameStringAdjusted (string, -inBar);
+    }
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, string);
+    }
+}
+@end
