@@ -803,6 +803,26 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
     }
 }
 
+/* Overlay scrollers report it, so libs-gui's autohiding (NSScrollView
+   -_autohideScrollers, gnustep-cli libs-gui 0030) counts no room for
+   them: the clip view runs under them here. Asked on every decision, so
+   it follows GNOME's overlay-scrolling setting live. No superview check:
+   an autohiding scroll view takes a hidden scroller out of the view tree,
+   and its answer must not change with that, or the decision would flip
+   each time it re-tiles. */
+- (NSScrollerStyle) _overrideNSScrollerMethod_scrollerStyle
+{
+  typedef NSScrollerStyle (*StyleIMP)(id, SEL);
+  StyleIMP originalIMP;
+
+  if (GnomeThemeUsesOverlayScrollers ())
+    {
+      return NSScrollerStyleOverlay;
+    }
+  originalIMP = (StyleIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
+  return originalIMP != NULL ? originalIMP (self, _cmd) : NSScrollerStyleLegacy;
+}
+
 /* Over the content: see-through. */
 - (BOOL) _overrideNSScrollerMethod_isOpaque
 {

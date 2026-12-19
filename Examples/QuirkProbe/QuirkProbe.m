@@ -10350,6 +10350,104 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     }
 }
 
+/* Overlay scrolling switched off and back on while an auto-hiding
+   scroller is hidden (out of the view tree): the scroller's style follows
+   the mode each time, whether or not it's in the tree, and the content
+   gets the whole width back in overlay mode (gnustep-tools-lead's review
+   of #173). A 410x310 document in a 400x300 view: legacy scrollers need
+   both, overlay ones too (it overflows); a 380x290 one needs none. */
+- (void) checkOverlayToggleWhileHidden
+{
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  NSWindow *window;
+  NSScrollView *scrollView;
+  NSView *document;
+  NSScroller *vertical;
+  id saved;
+  NSScrollerStyle hiddenLegacy, hiddenOverlay, shownOverlay;
+  BOOL hiddenOff, hiddenBack, inTreeOff;
+  CGFloat clipOverlay, clipAgain, inner;
+  NSString *detail;
+  BOOL ok;
+
+  if ([[defaults volatileDomainForName: NSArgumentDomain] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil)
+    {
+      [self skip: @"overlay-toggle-hidden" detail: @"GnomeThemeOverlayScrollbars given as an argument"];
+      return;
+    }
+  saved = RETAIN ([[defaults persistentDomainForName: [[NSProcessInfo processInfo] processName]]
+                    objectForKey: @"GnomeThemeOverlayScrollbars"]);
+  [defaults setBool: YES forKey: @"GnomeThemeOverlayScrollbars"];
+  window = [self windowWithFrame: NSMakeRect (60, 200, 420, 320) title: @"Probe Overlay Toggle"];
+  scrollView = AUTORELEASE ([[NSScrollView alloc] initWithFrame: NSMakeRect (10, 10, 400, 300)]);
+  [scrollView setHasVerticalScroller: YES];
+  [scrollView setAutohidesScrollers: YES];
+  document = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 380, 290)]);
+  [scrollView setDocumentView: document];
+  [[window contentView] addSubview: scrollView];
+  [window orderFront: nil];
+  [window display];
+  vertical = RETAIN ([scrollView verticalScroller]);
+  inner = NSWidth ([scrollView bounds]);
+  clipOverlay = NSWidth ([[scrollView contentView] frame]);
+
+  /* Off, while hidden. */
+  [defaults setBool: NO forKey: @"GnomeThemeOverlayScrollbars"];
+  [scrollView tile];
+  [window display];
+  hiddenOff = ([vertical superview] == nil || [scrollView hasVerticalScroller] == NO);
+  hiddenLegacy = [vertical scrollerStyle];
+  /* A document that needs the scroller puts it back in the tree. */
+  [document setFrameSize: NSMakeSize (380, 600)];
+  [scrollView tile];
+  [window display];
+  inTreeOff = [scrollView hasVerticalScroller];
+
+  /* Back on, hidden again. */
+  [document setFrameSize: NSMakeSize (380, 290)];
+  [scrollView tile];
+  [window display];
+  [defaults setBool: YES forKey: @"GnomeThemeOverlayScrollbars"];
+  [scrollView tile];
+  [window display];
+  hiddenBack = ([vertical superview] == nil || [scrollView hasVerticalScroller] == NO);
+  hiddenOverlay = [vertical scrollerStyle];
+  clipAgain = NSWidth ([[scrollView contentView] frame]);
+  [document setFrameSize: NSMakeSize (380, 600)];
+  [scrollView tile];
+  [window display];
+  shownOverlay = [vertical scrollerStyle];
+  [window orderOut: nil];
+
+  if (saved != nil)
+    {
+      [defaults setObject: saved forKey: @"GnomeThemeOverlayScrollbars"];
+    }
+  else
+    {
+      [defaults removeObjectForKey: @"GnomeThemeOverlayScrollbars"];
+    }
+  RELEASE (saved);
+
+  ok = hiddenOff && hiddenBack && inTreeOff
+    && hiddenLegacy == NSScrollerStyleLegacy && hiddenOverlay == NSScrollerStyleOverlay
+    && shownOverlay == NSScrollerStyleOverlay && clipAgain == clipOverlay && clipOverlay >= inner - 2.0;
+  detail = [NSString stringWithFormat: @"off: hidden %@, style %@, shown for a tall document %@; back on: hidden %@, style %@, "
+    @"shown style %@; clip width %g then %g (scroll view %g)",
+    hiddenOff ? @"yes" : @"no", hiddenLegacy == NSScrollerStyleOverlay ? @"overlay" : @"legacy", inTreeOff ? @"yes" : @"no",
+    hiddenBack ? @"yes" : @"no", hiddenOverlay == NSScrollerStyleOverlay ? @"overlay" : @"legacy",
+    shownOverlay == NSScrollerStyleOverlay ? @"overlay" : @"legacy", clipOverlay, clipAgain, inner];
+  RELEASE (vertical);
+  if (ok)
+    {
+      [self pass: @"overlay-toggle-hidden" detail: detail];
+    }
+  else
+    {
+      [self fail: @"overlay-toggle-hidden" detail: detail];
+    }
+}
+
 /* Overlay scrollbars (GNOME's overlay-scrolling): the content runs under
    the scroller, which isn't drawn and lets presses through at rest; it
    shows (and takes presses) once the content scrolls, and fades out a
@@ -11105,6 +11203,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkMenuSeparatorAndShortcut];
       [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayToggleWhileHidden];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
@@ -11236,6 +11335,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkWindowManagerClose];
   [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayToggleWhileHidden];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
