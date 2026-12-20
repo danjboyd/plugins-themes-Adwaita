@@ -807,6 +807,7 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 - (void) skip: (NSString *)ident detail: (NSString *)detail;
 - (void) saveWindow: (NSWindow *)window named: (NSString *)name;
 - (NSWindow *) windowWithFrame: (NSRect)frame title: (NSString *)title;
+- (NSWindow *) resizableWindowWithFrame: (NSRect)frame title: (NSString *)title;
 - (NSTextField *) labelWithText: (NSString *)text frame: (NSRect)frame;
 - (NSImage *) magentaImage;
 - (void) checkPrimaryMenuInMenuBar;
@@ -1238,6 +1239,22 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 {
   NSWindow *window = [[NSWindow alloc] initWithContentRect: frame
                                                  styleMask: NSTitledWindowMask
+                                                   backing: NSBackingStoreBuffered
+                                                     defer: NO];
+
+  [window setTitle: title];
+  [window setReleasedWhenClosed: NO];
+  [_windows addObject: window];
+  RELEASE (window);
+  return window;
+}
+
+/* As -windowWithFrame:title:, resizable: libs-gui restores a saved size
+   only for a resizable window. */
+- (NSWindow *) resizableWindowWithFrame: (NSRect)frame title: (NSString *)title
+{
+  NSWindow *window = [[NSWindow alloc] initWithContentRect: frame
+                                                 styleMask: NSTitledWindowMask | NSResizableWindowMask
                                                    backing: NSBackingStoreBuffered
                                                      defer: NO];
 
@@ -2717,6 +2734,83 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
 /* With the toolbar in the header bar, a press on an item's empty part (a
    container) or a label drags the window, as a GTK header bar's does: only
    controls keep their presses (plugins-themes-Adwaita#36). */
+/* A toolbar held in the header bar takes no row, so it's part of the
+   window's saved frame: a window saved at 400pt comes back at 400pt,
+   whether it restores before its toolbar goes up (as an app that names
+   its autosave frame first) or after (as NSWindowController). libs-gui
+   took a shown toolbar's height off when saving, which lost 46pt a
+   launch for a toolbar in the bar (gnustep-cssbox's report). The toolbar
+   is named as a Trellis <window-header>'s is, which is always in the bar. */
+- (void) checkHeaderBarToolbarAutosave
+{
+  QuirkProbeDragToolbarDelegate *delegate;
+  NSWindow *saver, *first, *after;
+  NSToolbar *toolbar;
+  NSString *saved, *detail;
+  CGFloat savedHeight, firstHeight, afterHeight;
+  BOOL inBar;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-toolbar-autosave" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  delegate = AUTORELEASE ([QuirkProbeDragToolbarDelegate new]);
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+
+  saver = [self resizableWindowWithFrame: NSMakeRect (200, 200, 500, 300) title: @"Probe Toolbar Autosave"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave"]);
+  [toolbar setDelegate: delegate];
+  [saver setToolbar: toolbar];
+  [saver orderFront: nil];
+  [saver display];
+  {
+    NSView *frameView = [[saver contentView] superview];
+
+    inBar = [frameView respondsToSelector: @selector(holdsToolbarInBar)]
+      && [(id)frameView holdsToolbarInBar];
+  }
+  [saver setFrame: NSMakeRect (200, 150, 500, 400) display: YES];
+  [saver saveFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  saved = [[NSUserDefaults standardUserDefaults] stringForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+  savedHeight = [[[saved componentsSeparatedByString: @" "] objectAtIndex: 3] doubleValue];
+  [saver orderOut: nil];
+
+  /* Restored first, its toolbar put up after. */
+  first = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Toolbar Autosave 2"];
+  [first setFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave2"]);
+  [toolbar setDelegate: delegate];
+  [first setToolbar: toolbar];
+  [first orderFront: nil];
+  [first display];
+  firstHeight = NSHeight ([first frame]);
+  [first orderOut: nil];
+
+  /* Its toolbar up first, restored after. */
+  after = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Toolbar Autosave 3"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeAutosave3"]);
+  [toolbar setDelegate: delegate];
+  [after setToolbar: toolbar];
+  [after orderFront: nil];
+  [after display];
+  [after setFrameUsingName: @"QuirkProbeToolbarAutosave"];
+  afterHeight = NSHeight ([after frame]);
+  [after orderOut: nil];
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey: @"NSWindow Frame QuirkProbeToolbarAutosave"];
+
+  detail = [NSString stringWithFormat: @"toolbar in the bar: %@; saved at 400: \"%@\"; restored before the toolbar %g, after it %g",
+    inBar ? @"yes" : @"no", saved, firstHeight, afterHeight];
+  if (inBar && fabs (savedHeight - 400) < 0.5 && fabs (firstHeight - 400) < 0.5 && fabs (afterHeight - 400) < 0.5)
+    {
+      [self pass: @"header-bar-toolbar-autosave" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-toolbar-autosave" detail: detail];
+    }
+}
+
 - (void) checkHeaderBarToolbarItemDrag
 {
   QuirkProbeDragToolbarDelegate *delegate;
@@ -11093,6 +11187,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbar];
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
+  [self checkHeaderBarToolbarAutosave];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
@@ -11225,6 +11320,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbar];
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
+  [self checkHeaderBarToolbarAutosave];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
