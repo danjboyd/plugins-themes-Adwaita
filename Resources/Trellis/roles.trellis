@@ -12,7 +12,11 @@
 <!-- inherit-roles= (Trellis dd4633b; older Trellis ignores it): these
      roles use the fallback pack's templates by choice. They already follow
      libadwaita (AdwAvatar's colours are the avatar tokens below), and a
-     copy here would miss later fallback fixes. -->
+     copy here would miss later fallback fixes. status-bar (Trellis 0.14)
+     is left out on purpose: Trellis rejects the whole pack when this list
+     names a role it doesn't know, so naming it would break the pack on
+     0.13.x. It falls through to the fallback, which draws it plainly, as
+     Trellis's role notes ask of a GNOME pack. -->
 <components roles-version="1"
             inherit-roles="avatar, avatar-group, disclosure, person"
             header-order="close, secondary, flat, view-switcher, flexible-space, search, end, undo, destructive, primary"
@@ -226,6 +230,7 @@
   .adw-switch-row-text { flex-grow: 1; flex-shrink: 1; min-width: 0; }
   .adw-switch-row-subtitle { color: -tr-system(dimTextColor, GrayText); font-size: var(--tr-small-font-size); }
   .adw-switch-row-end { align-items: center; flex-shrink: 0; }
+  .adw-switch-row-start { align-items: center; flex-shrink: 0; gap: 6px; }
 
   /* AdwBanner: the accent's tint across the window, the text centred,
      its button at the end. Narrow, as AdwBanner does, the button goes
@@ -477,6 +482,7 @@
   <prop name="title" type="string" default=""/>
   <prop name="subtitle" type="string" default=""/>
   <row class="adw-switch-row">
+    <row class="adw-switch-row-start"><slot name="start"/></row>
     <column class="adw-switch-row-text">
       <label class="adw-switch-row-title" wraps="yes">{title}</label>
       <label class="adw-switch-row-subtitle" wraps="yes">{subtitle}</label>
