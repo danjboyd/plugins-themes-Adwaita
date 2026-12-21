@@ -1821,6 +1821,136 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   *down = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, downRect);
 }
 
+/* libadwaita's controls are the foreground at an opacity over what is
+   behind them, so on a dialog, a popover or a card they are mixed over
+   that. They were always mixed over the window: a dark dialog's button
+   was within 2 levels of the dialog. NSPopover was dark grey with a
+   bevel, and a dark alert had the window's colour. */
+- (void) checkRaisedSurfaces
+{
+  GSTheme *theme = [GSTheme theme];
+  NSWindow *window = [self windowWithFrame: NSMakeRect (60, 400, 320, 160) title: @"QuirkProbe Raised"];
+  NSBox *box = AUTORELEASE ([[NSBox alloc] initWithFrame: NSMakeRect (10, 10, 300, 140)]);
+  NSButton *button = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (10, 10, 120, 34)]);
+  NSTextField *field = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (10, 60, 200, 34)]);
+  NSTextField *empty = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (10, 100, 200, 34)]);
+  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  BOOL dark = [text redComponent] > 0.5;
+  BOOL highContrast = [[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeHighContrast"];
+  unsigned int surface = dark ? 0x36363a : 0xffffff;
+  NSColor *fill = [NSColor colorWithCalibratedRed: (surface >> 16) / 255.0 green: ((surface >> 8) & 255) / 255.0
+                                             blue: (surface & 255) / 255.0 alpha: 1.0];
+  /* The surface, 10% of the way to the text. */
+  unsigned int want = 0;
+  CGFloat parts[3] = { [text redComponent] * 255.0, [text greenComponent] * 255.0, [text blueComponent] * 255.0 };
+  NSUInteger buttonRGB[3], fieldRGB[3], panelRGB[3] = { 0, 0, 0 }, edgeRGB[3] = { 0, 0, 0 };
+  NSUInteger strongest = 0, fieldSum, wantSum;
+  NSBitmapImageRep *rep;
+  NSString *detail;
+  NSInteger x, y;
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      CGFloat base = (surface >> (16 - 8 * i)) & 255;
+
+      want = (want << 8) | (unsigned int)lrint (base + 0.10 * (parts[i] - base));
+    }
+  [box setBoxType: NSBoxCustom];
+  [box setTitlePosition: NSNoTitle];
+  [box setBorderType: NSNoBorder];
+  [box setFillColor: fill];
+  [box setContentViewMargins: NSZeroSize];
+  [button setTitle: @""];
+  [button setBezelStyle: NSRoundedBezelStyle];
+  [[empty cell] setPlaceholderString: @"HHHHHHHH"];
+  [[box contentView] addSubview: button];
+  [[box contentView] addSubview: field];
+  [[box contentView] addSubview: empty];
+  [[window contentView] addSubview: box];
+  [window orderFront: nil];
+  [window makeFirstResponder: nil];
+  [window display];
+  rep = QuirkProbeRender (button);
+  QuirkProbePixelAt (rep, 60, 17, buttonRGB);
+  rep = QuirkProbeRender (field);
+  QuirkProbePixelAt (rep, 100, 17, fieldRGB);
+  detail = [NSString stringWithFormat: @"on #%06x: button %@, entry %@ (want #%06x)", surface,
+    QuirkProbeHex (buttonRGB), QuirkProbeHex (fieldRGB), want];
+  if (QuirkProbeNear (buttonRGB, want, 2) && QuirkProbeNear (fieldRGB, want, 2))
+    {
+      [self pass: @"raised-surface-controls" detail: detail];
+    }
+  else
+    {
+      [self fail: @"raised-surface-controls" detail: detail];
+    }
+
+  /* The placeholder's strongest pixel: 55% from the entry to the text (90%
+     in high contrast); the disabled colour is 5% or more short of it. */
+  rep = QuirkProbeRender (empty);
+  fieldSum = fieldRGB[0] + fieldRGB[1] + fieldRGB[2];
+  for (y = 6; y < 28; y++)
+    {
+      for (x = 6; x < 120; x++)
+        {
+          NSUInteger rgb[3];
+          NSUInteger step;
+
+          QuirkProbePixelAt (rep, x, y, rgb);
+          step = labs ((long)(rgb[0] + rgb[1] + rgb[2]) - (long)fieldSum);
+          strongest = MAX (strongest, step);
+        }
+    }
+  wantSum = lrint ((highContrast ? 0.90 : 0.55) * fabs (parts[0] + parts[1] + parts[2] - (CGFloat)fieldSum));
+  detail = [NSString stringWithFormat: @"%lu from the entry's colour, r+g+b (want %lu)",
+    (unsigned long)strongest, (unsigned long)wantSum];
+  if (labs ((long)strongest - (long)wantSum) <= 8)
+    {
+      [self pass: @"placeholder-dimming" detail: detail];
+    }
+  else
+    {
+      [self fail: @"placeholder-dimming" detail: detail];
+    }
+
+  /* NSPopover, as libs-gui makes it. */
+  {
+    NSPopover *popover = AUTORELEASE ([NSPopover new]);
+    NSViewController *controller = AUTORELEASE ([[NSViewController alloc] initWithNibName: nil bundle: nil]);
+    NSView *content = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 120, 80)]);
+    NSView *frameView;
+    NSColor *menu = [[theme colors] colorWithKey: @"menuBackgroundColor"];
+    NSUInteger black, white;
+
+    [controller setView: content];
+    [popover setContentViewController: controller];
+    [popover setContentSize: NSMakeSize (120, 80)];
+    [popover showRelativeToRect: [button bounds] ofView: button preferredEdge: NSMinYEdge];
+    [[content window] display];
+    frameView = [[content superview] superview];
+    rep = QuirkProbeRender (frameView != nil ? frameView : [content superview]);
+    QuirkProbePixelAt (rep, 60, 40, panelRGB);
+    /* Two pixels of bevel: white at the left, black at the right. */
+    QuirkProbePixelAt (rep, 1, 40, edgeRGB);
+    white = edgeRGB[0] + edgeRGB[1] + edgeRGB[2];
+    QuirkProbePixelAt (rep, [rep pixelsWide] - 2, 40, edgeRGB);
+    black = edgeRGB[0] + edgeRGB[1] + edgeRGB[2];
+    detail = [NSString stringWithFormat: @"NSPopover's middle %@ (want #%06x), menu colour %@, inside edges %lu and %lu",
+      QuirkProbeHex (panelRGB), surface, menu, (unsigned long)white, (unsigned long)black];
+    if (QuirkProbeNear (panelRGB, surface, 2) && white == black)
+      {
+        [self pass: @"system-popover" detail: detail];
+      }
+    else
+      {
+        [self fail: @"system-popover" detail: detail];
+      }
+    [popover close];
+  }
+  [window orderOut: nil];
+}
+
 /* The pixels libadwaita 1.7 draws: a checked check box and radio are the
    accent to their edge, with no outline; a wide stepper has a full-height
    line at the left of each button, the foreground at 10% over it (50% over
@@ -7020,13 +7150,13 @@ QuirkProbeHex(const NSUInteger rgb[3])
 /* A view an app fills with controlBackgroundColor matches an empty table
    beside it: libadwaita's view colour, #ffffff in light and #1d1d20 in
    dark. In dark it was the card colour, #303030, a lighter pane beside the
-   lists (#94). Menus keep the card colour. */
+   lists (#94). Menus have the popover colour. */
 - (void) checkContentBackground
 {
   NSColor *windowColor = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   BOOL dark = [windowColor redComponent] < 0.5;
   unsigned int view = dark ? 0x1d1d20 : 0xffffff;
-  unsigned int card = dark ? 0x303030 : 0xffffff;
+  unsigned int card = dark ? 0x36363a : 0xffffff;
   NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 440, 160) title: @"Probe Content Background"];
   NSScrollView *scrollView = AUTORELEASE ([[NSScrollView alloc] initWithFrame: NSMakeRect (20, 20, 190, 120)]);
   NSTableView *table = AUTORELEASE ([[NSTableView alloc] initWithFrame: NSMakeRect (0, 0, 190, 120)]);
@@ -7072,7 +7202,7 @@ QuirkProbeHex(const NSUInteger rgb[3])
     {
       [self fail: @"content-background" detail: detail];
     }
-  detail = [NSString stringWithFormat: @"%@: menuBackgroundColor %@ (want #%06x, the card colour)",
+  detail = [NSString stringWithFormat: @"%@: menuBackgroundColor %@ (want #%06x, the popover colour)",
     dark ? @"dark" : @"light", QuirkProbeHex (menuRGB), card];
   if (menu != nil && QuirkProbeNear (menuRGB, card, 1))
     {
@@ -11334,6 +11464,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkFixedButtons];
   [self checkSteppers];
   [self checkIndicatorAndStepperDetail];
+  [self checkRaisedSurfaces];
   [self checkColorWell];
   [self checkColorWellEdge];
   [self checkDestructiveButtons];

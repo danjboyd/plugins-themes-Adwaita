@@ -129,6 +129,11 @@ BOOL GnomeThemeScrollViewHasFrame(NSScrollView *scrollView);
    -colorNamed:state: alone reads only the extra lists, which this theme
    doesn't ship, so palette-only keys came back as the fallback. */
 NSColor *GnomeThemeColor(GSTheme *theme, NSString *key, NSColor *fallback);
+/* The colour behind a view when it isn't the window's, or nil. */
+NSColor *GnomeThemeSurfaceBehindView(GSTheme *theme, NSView *view);
+/* A popover (the app's own panel or libs-gui's NSPopover), and an alert. */
+BOOL GnomeThemeWindowIsPopover(NSWindow *window);
+BOOL GnomeThemeWindowIsAlert(NSWindow *window);
 NSImage *GnomeThemeTintedImage(NSImage *image, NSColor *color);
 /* A template image's colour in a control: the header bar's in a toolbar
    in the bar, the disabled colour when `dimmed`, else `text`. */

@@ -136,9 +136,10 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
      an app fills with controlBackgroundColor matches the lists beside it,
      as in the light palette (#94). */
   [colors setColor: GnomeThemeColorFromHex (@"#1d1d20") forKey: @"controlBackgroundColor"];
-  /* libadwaita's card colour (opaque): menus, pop-overs and the theme's
-     own button, segment and switch shading. */
-  [colors setColor: GnomeThemeColorFromHex (@"#303030") forKey: @"GnomeThemeCardColor"];
+  /* libadwaita's card colour, white at 8% over the window; menus and
+     pop-overs have their own (popoverBackgroundColor). */
+  [colors setColor: GnomeThemeColorFromHex (@"#36363a") forKey: @"popoverBackgroundColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#343437") forKey: @"GnomeThemeCardColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3a3a3a") forKey: @"controlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#484848") forKey: @"controlHighlightColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#555555") forKey: @"controlLightHighlightColor"];
@@ -294,7 +295,8 @@ GnomeThemeAddWidgetColors(NSColorList *colors, NSColor *foreground, BOOL highCon
 static void
 GnomeThemeAddLookupColors(NSColorList *colors)
 {
-  NSColor *card = [colors colorWithKey: @"GnomeThemeCardColor"];
+  NSColor *popover = [colors colorWithKey: @"popoverBackgroundColor"];
+  NSColor *card = (popover != nil) ? popover : [colors colorWithKey: @"GnomeThemeCardColor"];
   NSColor *border = [colors colorWithKey: @"controlShadowColor"];
   NSColor *window = [colors colorWithKey: @"windowBackgroundColor"];
   NSColor *row = [colors colorWithKey: @"rowBackgroundColor"];
@@ -478,7 +480,7 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
          systemRedColor: libadwaita's error_color, not pure red. */
       [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"systemRedColor"];
     }
-  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : GnomeThemeColorFromHex (@"#fafafb")) forKey: @"dialogBackgroundColor"];
   [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
   [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];
   /* AdwToast: a dark pill in both styles, white text. */
