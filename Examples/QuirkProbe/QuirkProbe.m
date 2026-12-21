@@ -3881,6 +3881,48 @@ QuirkProbeShownRed (NSColor *color)
     }
 }
 
+/* Text is libadwaita's window_fg_color: rgba(0, 0, 6, 0.8) over the window
+   in the light style, white in the dark one. Disabled text is that at half
+   opacity, 40% in high contrast. */
+- (void) checkTextColour
+{
+  BOOL highContrast = [[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeHighContrast"];
+  NSColor *window = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *disabled = [[NSColor disabledControlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  BOOL dark = ([window redComponent] < 0.5);
+  CGFloat w[3] = { [window redComponent], [window greenComponent], [window blueComponent] };
+  CGFloat t[3] = { [text redComponent], [text greenComponent], [text blueComponent] };
+  CGFloat d[3] = { [disabled redComponent], [disabled greenComponent], [disabled blueComponent] };
+  CGFloat ink[3] = { 0.0, 0.0, 6.0 / 255.0 };
+  CGFloat opacity = highContrast ? 0.4 : 0.5;
+  BOOL ok = YES;
+  NSString *detail;
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      CGFloat wantText = dark ? 1.0 : w[i] * 0.2 + ink[i] * 0.8;
+      CGFloat wantDisabled = w[i] * (1.0 - opacity) + wantText * opacity;
+
+      if (fabs (t[i] - wantText) > 1.5 / 255.0 || fabs (d[i] - wantDisabled) > 1.5 / 255.0)
+        {
+          ok = NO;
+        }
+    }
+  detail = [NSString stringWithFormat: @"text %.0f,%.0f,%.0f disabled %.0f,%.0f,%.0f over %.0f,%.0f,%.0f",
+    t[0] * 255.0, t[1] * 255.0, t[2] * 255.0, d[0] * 255.0, d[1] * 255.0, d[2] * 255.0,
+    w[0] * 255.0, w[1] * 255.0, w[2] * 255.0];
+  if (ok)
+    {
+      [self pass: @"text-colour" detail: detail];
+    }
+  else
+    {
+      [self fail: @"text-colour" detail: detail];
+    }
+}
+
 /* Column headers as libadwaita's: the foreground at 40% over the list (60%
    in high contrast), and
    no sorted state, so a highlighted column's title is as dim as another's. */
@@ -11137,6 +11179,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkBoxes];
   [self checkColumnHeaderColours];
   [self checkDimLabelOpacity];
+  [self checkTextColour];
   [self checkLevelAndActivity];
   [self checkProgressFill];
   [self checkSliderTickMarks];
@@ -11268,6 +11311,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkBoxes];
   [self checkColumnHeaderColours];
   [self checkDimLabelOpacity];
+  [self checkTextColour];
   [self checkLevelAndActivity];
   [self checkProgressFill];
   [self checkSliderTickMarks];
