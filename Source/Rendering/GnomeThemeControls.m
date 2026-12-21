@@ -640,11 +640,8 @@ GnomeThemeResolveEntryColors(GnomeTheme *theme,
   (void)view;
   (void)textFill;
   (void)shadowColor;
-
-  if (readonlyField)
-    {
-      fillColor = GnomeThemeBlend (fillColor, windowFill, 0.14);
-    }
+  /* libadwaita's read-only entries look as its others. */
+  (void)readonlyField;
 
   /* High contrast outlines entries, as libadwaita does (the foreground at
      50%); a focused one has its accent ring instead. */
@@ -3461,7 +3458,6 @@ GnomeThemeStepperPath(NSRect frame)
 
 - (void) drawStepperBorder: (NSRect)frame
 {
-  NSRect drawRect = NSInsetRect (frame, 0.5, 0.5);
   /* A spin button's buttons: an entry's colour, with libadwaita's
      separators between them. */
   NSColor *baseFill = GnomeThemeColor (self, @"GnomeThemeButtonColor",
@@ -3482,6 +3478,13 @@ GnomeThemeStepperPath(NSRect frame)
                                                                      0.8));
   NSBezierPath *path = GnomeThemeStepperPath (frame);
 
+  /* libadwaita's lines are the foreground at 10% over the button; high
+     contrast keeps the outline's 50%. */
+  if (strokeColor == nil)
+    {
+      separatorColor = GnomeThemeBlend (baseFill, GnomeThemeColor (self, @"GnomeThemeForegroundColor",
+                                                                   [NSColor controlTextColor]), 0.10);
+    }
   [baseFill set];
   [path fill];
   if (strokeColor != nil)
@@ -3496,15 +3499,18 @@ GnomeThemeStepperPath(NSRect frame)
     {
       CGFloat separatorY = NSMinY (frame) + floor (frame.size.height / 2.0) + 0.5;
 
-      [NSBezierPath strokeLineFromPoint: NSMakePoint (NSMinX (drawRect) + 3.0, separatorY)
-                                toPoint: NSMakePoint (NSMaxX (drawRect) - 3.0, separatorY)];
+      [NSBezierPath strokeLineFromPoint: NSMakePoint (NSMinX (frame) + 0.5, separatorY)
+                                toPoint: NSMakePoint (NSMaxX (frame) - 0.5, separatorY)];
     }
   else
     {
-      CGFloat separatorX = NSMinX (drawRect) + floor (drawRect.size.width / 2.0);
+      /* Each button has a line at its left, the spin button's full height:
+         one beside the field, one between the buttons. The shape is half
+         a pixel in from the frame. */
+      CGFloat middleX = NSMinX (frame) + floor (frame.size.width / 2.0);
 
-      [NSBezierPath strokeLineFromPoint: NSMakePoint (separatorX, NSMinY (drawRect) + 6.0)
-                                toPoint: NSMakePoint (separatorX, NSMaxY (drawRect) - 6.0)];
+      NSRectFill (NSMakeRect (NSMinX (frame), NSMinY (frame) + 0.5, 1.0, NSHeight (frame) - 1.0));
+      NSRectFill (NSMakeRect (middleX, NSMinY (frame) + 0.5, 1.0, NSHeight (frame) - 1.0));
     }
 }
 
@@ -6369,14 +6375,13 @@ GnomeThemeIsDropDownComboBox(id view)
     NSBezierPath *path = nil;
     BOOL checked = (state == NSOnState || state == NSMixedState);
     NSColor *windowColor = [NSColor windowBackgroundColor];
-    NSColor *card = GnomeThemeColor (theme, @"GnomeThemeCardColor", [NSColor controlBackgroundColor]);
     BOOL highContrast = [[theme settings] highContrastEnabled];
-
 
     if (checked)
       {
+        /* libadwaita's checked check box and radio: the accent, with no
+           outline. */
         fillColor = [NSColor selectedControlColor];
-        borderColor = GnomeThemeBlend (fillColor, [NSColor controlShadowColor], 0.25);
         markColor = [NSColor selectedControlTextColor];
       }
     else
@@ -6395,18 +6400,17 @@ GnomeThemeIsDropDownComboBox(id view)
     if (highlighted && enabled)
       {
         fillColor = checked
-          ? GnomeThemeBlend (fillColor, [NSColor controlShadowColor], 0.14)
+          ? GnomeThemeBlend (fillColor, [NSColor blackColor], 0.20)
           : GnomeThemeColor (theme, @"GnomeThemeButtonColor", nil);
       }
     if (enabled == NO)
       {
-        fillColor = (fillColor != nil)
-          ? GnomeThemeBlend (fillColor, card, 0.35)
-          : nil;
-        borderColor = checked
-          ? GnomeThemeBlend (borderColor, card, 0.35)
-          : GnomeThemeBlend (borderColor, windowColor, highContrast ? 0.6 : 0.5);
-        markColor = [NSColor disabledControlTextColor];
+        /* libadwaita's disabled opacity: 50%, 40% in high contrast. */
+        CGFloat fade = highContrast ? 0.6 : 0.5;
+
+        fillColor = (fillColor != nil) ? GnomeThemeBlend (fillColor, windowColor, fade) : nil;
+        borderColor = (borderColor != nil) ? GnomeThemeBlend (borderColor, windowColor, fade) : nil;
+        markColor = GnomeThemeBlend (markColor, windowColor, fade);
       }
 
     if (GnomeThemeViewShowsFocusRing (controlView) && enabled)
@@ -6423,17 +6427,14 @@ GnomeThemeIsDropDownComboBox(id view)
       {
         if (radio)
           {
-            path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect (indicatorRect, 0.5, 0.5)];
+            path = [NSBezierPath bezierPathWithOvalInRect: indicatorRect];
           }
         else
           {
-            path = GnomeThemeRoundedPath (NSInsetRect (indicatorRect, 0.5, 0.5), 5.0);
+            path = GnomeThemeRoundedPath (indicatorRect, indicatorSize * 0.3);
           }
         [fillColor set];
         [path fill];
-        [borderColor set];
-        [path setLineWidth: 1.0];
-        [path stroke];
       }
     else
       {
@@ -6460,7 +6461,7 @@ GnomeThemeIsDropDownComboBox(id view)
       {
         if (radio)
           {
-            NSRect dotRect = NSInsetRect (indicatorRect, indicatorSize * 0.28, indicatorSize * 0.28);
+            NSRect dotRect = NSInsetRect (indicatorRect, indicatorSize * 0.3, indicatorSize * 0.3);
             NSBezierPath *dotPath = [NSBezierPath bezierPathWithOvalInRect: dotRect];
 
             [markColor set];
@@ -6469,31 +6470,30 @@ GnomeThemeIsDropDownComboBox(id view)
         else
           {
             NSBezierPath *checkPath = [NSBezierPath bezierPath];
-            CGFloat left = NSMinX (indicatorRect) + indicatorSize * 0.22;
-            CGFloat midX = NSMinX (indicatorRect) + indicatorSize * 0.45;
-            CGFloat right = NSMaxX (indicatorRect) - indicatorSize * 0.2;
-            CGFloat top = NSMinY (indicatorRect) + indicatorSize * 0.28;
-            CGFloat midY = NSMidY (indicatorRect) + indicatorSize * 0.08;
-            CGFloat bottom = NSMaxY (indicatorRect) - indicatorSize * 0.24;
+            /* The lines of libadwaita's check-symbolic.svg, 14px in a
+               20px box: 2.5px wide, round ends, a sharp corner. */
+            CGFloat x = NSMinX (indicatorRect);
+            CGFloat y = NSMinY (indicatorRect);
 
-            [checkPath moveToPoint: NSMakePoint (left, midY)];
-            [checkPath lineToPoint: NSMakePoint (midX, bottom)];
-            [checkPath lineToPoint: NSMakePoint (right, top)];
-            [checkPath setLineWidth: 2.1];
+            [checkPath moveToPoint: NSMakePoint (x + indicatorSize * 0.247, y + indicatorSize * 0.514)];
+            [checkPath lineToPoint: NSMakePoint (x + indicatorSize * 0.437, y + indicatorSize * 0.706)];
+            [checkPath lineToPoint: NSMakePoint (x + indicatorSize * 0.765, y + indicatorSize * 0.341)];
+            [checkPath setLineWidth: indicatorSize * 0.125];
             [checkPath setLineCapStyle: NSRoundLineCapStyle];
-            [checkPath setLineJoinStyle: NSRoundLineJoinStyle];
+            [checkPath setLineJoinStyle: NSMiterLineJoinStyle];
             [markColor set];
             [checkPath stroke];
           }
       }
     else if (state == NSMixedState)
       {
-        NSRect dashRect = NSMakeRect (NSMinX (indicatorRect) + indicatorSize * 0.22,
-                                      NSMidY (indicatorRect) - 1.5,
-                                      indicatorSize * 0.56,
-                                      3.0);
+        /* dash-symbolic.svg: 12x4 in the 20px box, fully round. */
+        NSRect dashRect = NSMakeRect (NSMinX (indicatorRect) + indicatorSize * 0.2,
+                                      NSMidY (indicatorRect) - indicatorSize * 0.1,
+                                      indicatorSize * 0.6,
+                                      indicatorSize * 0.2);
 
-        GnomeThemeFillAndStrokeRoundedRect (dashRect, 1.5, markColor, nil, 0.0);
+        GnomeThemeFillAndStrokeRoundedRect (dashRect, indicatorSize * 0.1, markColor, nil, 0.0);
       }
 
     GnomeThemeDrawIndicatorLabel ((NSButtonCell *)self, titleRect, controlView, enabled);

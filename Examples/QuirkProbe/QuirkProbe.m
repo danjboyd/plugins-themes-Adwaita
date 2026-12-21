@@ -1821,6 +1821,113 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   *down = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, downRect);
 }
 
+/* The pixels libadwaita 1.7 draws: a checked check box and radio are the
+   accent to their edge, with no outline; a wide stepper has a full-height
+   line at the left of each button, the foreground at 10% over it (50% over
+   the window in high contrast); a read-only entry looks as any other. */
+- (void) checkIndicatorAndStepperDetail
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (60, 500, 320, 100) title: @"QuirkProbe Detail"];
+  NSView *view = [window contentView];
+  NSButton *box = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (10, 10, 120, 24)]);
+  NSTextField *editable = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (10, 50, 100, 34)]);
+  NSTextField *readOnly = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (120, 50, 100, 34)]);
+  NSStepper *stepper = AUTORELEASE ([[NSStepper alloc] initWithFrame: NSMakeRect (240, 50, 66, 34)]);
+  BOOL highContrast = [[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeHighContrast"];
+  NSColor *accent = [[NSColor selectedControlColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSUInteger accentRGB[3] = { lrint ([accent redComponent] * 255.0), lrint ([accent greenComponent] * 255.0),
+                              lrint ([accent blueComponent] * 255.0) };
+  NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  CGFloat w[3] = { [background redComponent] * 255.0, [background greenComponent] * 255.0,
+                   [background blueComponent] * 255.0 };
+  NSButtonType types[2] = { NSSwitchButton, NSRadioButton };
+  NSBitmapImageRep *rep;
+  NSUInteger one[3], two[3], fill[3], left[3], middle[3], low[3];
+  NSString *detail;
+  long step;
+  int i;
+
+  [box setTitle: @""];
+  [box setState: NSOnState];
+  [readOnly setEditable: NO];
+  [readOnly setSelectable: NO];
+  [stepper setMaxValue: 10.0];
+  [stepper setIntValue: 5];
+  [view addSubview: box];
+  [view addSubview: editable];
+  [view addSubview: readOnly];
+  [view addSubview: stepper];
+  [window orderFront: nil];
+
+  for (i = 0; i < 2; i++)
+    {
+      NSString *name = (i == 0) ? @"checked-box-no-outline" : @"checked-radio-no-outline";
+      NSInteger x;
+      NSUInteger first[3] = { 0, 0, 0 };
+      BOOL found = NO;
+      CGFloat cover;
+
+      [box setButtonType: types[i]];
+      [box setState: NSOnState];
+      [window display];
+      rep = QuirkProbeRender (box);
+      /* From the left along the middle row: the first pixel that is mostly
+         blue is the edge. */
+      for (x = 0; x < 30 && found == NO; x++)
+        {
+          QuirkProbePixelAt (rep, x, [rep pixelsHigh] / 2, first);
+          found = (first[2] > first[0] + 100);
+        }
+      detail = [NSString stringWithFormat: @"edge pixel %@ (want the accent %@ over the window)", QuirkProbeHex (first),
+        QuirkProbeHex (accentRGB)];
+      /* A circle's edge pixel is partly the window: red says how much, and
+         green and blue have to be the same blend. */
+      cover = ((CGFloat)first[0] - w[0]) / ((CGFloat)accentRGB[0] - w[0]);
+      if (found && cover > 0.5 && fabs (w[1] + cover * (accentRGB[1] - w[1]) - first[1]) <= 3.0
+        && fabs (w[2] + cover * (accentRGB[2] - w[2]) - first[2]) <= 3.0)
+        {
+          [self pass: name detail: detail];
+        }
+      else
+        {
+          [self fail: name detail: detail];
+        }
+    }
+
+  rep = QuirkProbeRender (editable);
+  QuirkProbePixelAt (rep, 60, 17, one);
+  rep = QuirkProbeRender (readOnly);
+  QuirkProbePixelAt (rep, 60, 17, two);
+  detail = [NSString stringWithFormat: @"editable %@, read-only %@", QuirkProbeHex (one), QuirkProbeHex (two)];
+  if (one[0] == two[0] && one[1] == two[1] && one[2] == two[2])
+    {
+      [self pass: @"read-only-entry-fill" detail: detail];
+    }
+  else
+    {
+      [self fail: @"read-only-entry-fill" detail: detail];
+    }
+
+  rep = QuirkProbeRender (stepper);
+  QuirkProbePixelAt (rep, 6, 8, fill);
+  QuirkProbePixelAt (rep, 0, 17, left);
+  QuirkProbePixelAt (rep, 33, 17, middle);
+  QuirkProbePixelAt (rep, 33, 2, low);
+  step = labs ((long)fill[0] - (long)middle[0]);
+  detail = [NSString stringWithFormat: @"button %@, line %@ and %@ near the top, left line %@", QuirkProbeHex (fill),
+    QuirkProbeHex (middle), QuirkProbeHex (low), QuirkProbeHex (left)];
+  if (step >= 14 && (highContrast || step <= 24) && low[0] == middle[0]
+    && (highContrast || labs ((long)left[0] - (long)middle[0]) <= 2))
+    {
+      [self pass: @"stepper-lines" detail: detail];
+    }
+  else
+    {
+      [self fail: @"stepper-lines" detail: detail];
+    }
+  [window orderOut: nil];
+}
+
 - (void) checkSteppers
 {
   GSTheme *theme = [GSTheme theme];
@@ -11226,6 +11333,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSizedButtons];
   [self checkFixedButtons];
   [self checkSteppers];
+  [self checkIndicatorAndStepperDetail];
   [self checkColorWell];
   [self checkColorWellEdge];
   [self checkDestructiveButtons];
