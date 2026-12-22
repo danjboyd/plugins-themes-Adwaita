@@ -432,9 +432,26 @@ static BOOL
 GnomeThemeDialogOverlayAddPanel (GnomeThemeDialogOverlay *overlay, NSWindow *panel)
 {
   NSColor *own;
+  NSUInteger i;
 
-  if (panel == nil || [overlay->_panels indexOfObjectIdenticalTo: panel] != NSNotFound)
+  if (panel == nil)
     {
+      return NO;
+    }
+  i = [overlay->_panels indexOfObjectIdenticalTo: panel];
+  if (i != NSNotFound)
+    {
+      /* Shown again while up: it becomes the newest, keeping the
+	 background it had before the dim (not the dimmed one it has
+	 now), so it stays the newest when another ends. */
+      id kept = RETAIN ([overlay->_panelBackgrounds objectAtIndex: i]);
+
+      [overlay->_panels removeObjectAtIndex: i];
+      [overlay->_panelBackgrounds removeObjectAtIndex: i];
+      [overlay->_panels addObject: panel];
+      [overlay->_panelBackgrounds addObject: kept];
+      RELEASE (kept);
+      overlay->_panel = panel;
       return NO;
     }
   own = [panel backgroundColor];
@@ -563,12 +580,8 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
       [frameView addSubview: overlay positioned: NSWindowAbove relativeTo: nil];
       RELEASE (overlay);
     }
-  if (GnomeThemeDialogOverlayAddPanel (overlay, panel) == NO
-      && panel != nil)
-    {
-      /* Shown again while up: it is the newest once more. */
-      overlay->_panel = panel;
-    }
+  /* Shown again while up, it is the newest once more. */
+  GnomeThemeDialogOverlayAddPanel (overlay, panel);
   [overlay setNeedsDisplay: YES];
   [parent displayIfNeeded];
   GnomeThemeDialogPanelTakeDim (overlay);
