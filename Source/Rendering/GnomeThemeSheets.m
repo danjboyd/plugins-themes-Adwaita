@@ -765,10 +765,15 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
 - (void) _overrideNSWindowMethod_displayIfNeeded
 {
   typedef void (*DisplayIfNeededIMP)(id, SEL);
-  /* Set for the whole pass: a view that asks its window to display while
-     being drawn gets the plain pass, so nothing is gathered mid-draw. */
-  static BOOL active = NO;
+  /* The windows whose pass is running: a view that asks its own window to
+     display while being drawn gets the plain pass, so nothing is gathered
+     mid-draw, but another window's pass started from inside this one is
+     repaired as usual. */
+  static NSHashTable *active = NULL;
+  /* NSView's _invalidRect, used only if the runtime says it's an NSRect:
+     otherwise every window gets the plain pass. */
   static Ivar invalidIvar = NULL;
+  static BOOL invalidIvarChecked = NO;
   DisplayIfNeededIMP originalIMP
     = (DisplayIfNeededIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
   NSWindow *window = (NSWindow *)self;
@@ -777,43 +782,51 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
     {
       return;
     }
-  if (active || [window viewsNeedDisplay] == NO)
+  if (invalidIvarChecked == NO)
+    {
+      Ivar ivar = class_getInstanceVariable ([NSView class], "_invalidRect");
+      const char *type = (ivar != NULL) ? ivar_getTypeEncoding (ivar) : NULL;
+
+      invalidIvar = (type != NULL && strcmp (type, @encode (NSRect)) == 0) ? ivar : NULL;
+      invalidIvarChecked = YES;
+    }
+  if (active == NULL)
+    {
+      active = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
+    }
+  if (invalidIvar == NULL || [window viewsNeedDisplay] == NO || NSHashGet (active, self) != NULL)
     {
       originalIMP (self, _cmd);
       return;
     }
-  active = YES;
-  {
-    NSView *frameView = [[window contentView] superview];
-    GnomeThemeDialogOverlay *overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
-
-    if (invalidIvar == NULL)
-      {
-	invalidIvar = class_getInstanceVariable ([NSView class], "_invalidRect");
-      }
-    if (overlay != nil && invalidIvar != NULL)
-      {
-	NSRect dirty = NSZeroRect;
-
-	GnomeThemeDialogDimCollect (frameView, frameView, overlay, invalidIvar, &dirty);
-	dirty = NSIntersectionRect (dirty, [frameView bounds]);
-	if (NSIsEmptyRect (dirty) == NO)
-	  {
-	    [frameView setNeedsDisplayInRect: dirty];
-	  }
-      }
-  }
+  NSHashInsert (active, self);
+  /* Everything from here, gathering included, inside the handler: an
+     exception leaves this window's mark behind for no one. */
   NS_DURING
     {
+      NSView *frameView = [[window contentView] superview];
+      GnomeThemeDialogOverlay *overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
+
+      if (overlay != nil)
+	{
+	  NSRect dirty = NSZeroRect;
+
+	  GnomeThemeDialogDimCollect (frameView, frameView, overlay, invalidIvar, &dirty);
+	  dirty = NSIntersectionRect (dirty, [frameView bounds]);
+	  if (NSIsEmptyRect (dirty) == NO)
+	    {
+	      [frameView setNeedsDisplayInRect: dirty];
+	    }
+	}
       originalIMP (self, _cmd);
     }
   NS_HANDLER
     {
-      active = NO;
+      NSHashRemove (active, self);
       [localException raise];
     }
   NS_ENDHANDLER
-  active = NO;
+  NSHashRemove (active, self);
 }
 @end
 
