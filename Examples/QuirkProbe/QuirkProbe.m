@@ -1944,6 +1944,34 @@ DlgRedrawNear (NSColor *a, NSColor *b)
   else [self fail: @"dialog-dim-same-window-bounded" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
     [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
   [self dlgGuardEnd: pp];
+  /* The same with the inner tile a sibling on top, overlapping the nester:
+     the repair redraws the nester, which nests again. Only the bound stops
+     it; what the last nested pass drew is then left undimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pp = [self dlgGuardParentAt: 300 tiles: p count: 1];
+  p[1] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (60, 30, 80, 40)]);
+  p[1]->_fill = RETAIN (blue);
+  [[pp contentView] addSubview: p[1]];
+  [pp display];
+  p[0]->_nestTile = p[1];
+  p[0]->_nestAlways = YES;
+  ASSIGN (p[0]->_nestFill, blue);
+  [p[0] setNeedsDisplay: YES];
+  [pp displayIfNeeded];
+  [self dlgSameCycles: 3];
+  before[0] = p[0]->_draws; before[1] = p[1]->_draws;
+  [self dlgSameCycles: 3];
+  after[0] = p[0]->_draws; after[1] = p[1]->_draws;
+  [seen addObject: [NSString stringWithFormat: @"nester draws %lu in all, +%lu over cycles 4-6; sibling +%lu; sibling %@",
+    (unsigned long)after[0], (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+    DlgRedrawHex ([self dlgGuardColourOf: p[1]])]];
+  if (after[0] != before[0] || after[1] != before[1]) [bad addObject: @"still drawing after 6 cycles: a redraw loop"];
+  p[0]->_nestTile = nil;
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-bounded-overlap" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-bounded-overlap" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pp];
 }
 
 - (void) checkDialogDimGuard
