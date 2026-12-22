@@ -55,6 +55,13 @@ did), and a pack `<kind>` replaces the fallback's whole declaration,
 sizing included (the sidebar width, b8bb037). Take a role over only when
 its Adwaita look needs to differ from the fallback.
 
+`status-bar` (new in Trellis 0.14) isn't declared, because Trellis
+rejects the whole pack when `inherit-roles=` names a role it doesn't
+know, as 0.13.x would for this one. It falls through to the fallback
+template (a foot row with a rule and small dim text), which suits GNOME,
+where status stays plain and in the content; pack-check lists it as
+fallen through without failing.
+
 ## Review (GNOME HIG, libadwaita 1.7), efb2060
 
 - **Hierarchy:** the suggested action is the only accent-filled button in
