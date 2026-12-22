@@ -831,6 +831,7 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   NSUInteger _raises;
   QuirkProbeDimTile *_nestTile;
   NSColor *_nestFill;
+  BOOL _nestAlways; /* keep _nestTile: nest on every draw */
 }
 @end
 
@@ -860,7 +861,10 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   NSRectFill (dirty);
   if (nest != nil)
     {
-      _nestTile = nil;
+      if (_nestAlways == NO)
+        {
+          _nestTile = nil;
+        }
       ASSIGN (nest->_fill, _nestFill);
       [nest setNeedsDisplay: YES];
       [[nest window] displayIfNeeded];
@@ -1800,7 +1804,8 @@ DlgRedrawNear (NSColor *a, NSColor *b)
 {
   NSView *frameView = [[[tile window] contentView] superview];
 
-  return DlgRedrawRead ([tile window], [frameView convertPoint: NSMakePoint (40, 30) fromView: tile]);
+  return DlgRedrawRead ([tile window], [frameView convertPoint: NSMakePoint (NSMidX ([tile bounds]), NSMidY ([tile bounds]))
+                                                      fromView: tile]);
 }
 
 - (void) dlgGuardEnd: (NSWindow *)parent
@@ -1814,6 +1819,131 @@ DlgRedrawNear (NSColor *a, NSColor *b)
       [panel orderOut: nil];
     }
   [parent orderOut: nil];
+}
+
+/* Ordinary display cycles: the run loop's autodisplay, nothing dirtied. */
+- (void) dlgSameCycles: (NSUInteger)count
+{
+  NSUInteger i;
+
+  for (i = 0; i < count; i++)
+    {
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+    }
+}
+
+/* A window's own nested pass (A, then B, then A again while A draws) gets
+   the plain pass: what it draws then must still end up dimmed, by the
+   ordinary display cycles alone, without anyone dirtying it again; and
+   the window must go quiet. Forced recovery (dirtying it again) is the
+   separate control in dialog-dim-guard-nested-return. */
+- (void) checkDialogDimSameWindow
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *p[2];
+  NSWindow *pa, *pb, *pp;
+  NSMutableArray *bad, *seen;
+  NSColor *got;
+  NSUInteger i, before[3], after[3];
+
+  /* Stale after the outer pass: repaired by ordinary cycles? */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, blue);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"after the outer pass %@", DlgRedrawHex (got)]];
+  for (i = 1; i <= 3; i++)
+    {
+      before[0] = a[0]->_draws; before[1] = a[1]->_draws; before[2] = b[0]->_draws;
+      [self dlgSameCycles: 1];
+      after[0] = a[0]->_draws; after[1] = a[1]->_draws; after[2] = b[0]->_draws;
+      got = [self dlgGuardColourOf: a[1]];
+      [seen addObject: [NSString stringWithFormat: @"cycle %lu %@ (draws +%lu/+%lu/+%lu)", (unsigned long)i,
+        DlgRedrawHex (got), (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+        (unsigned long)(after[2] - before[2])]];
+    }
+  if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+    {
+      [bad addObject: [NSString stringWithFormat: @"A's second tile still %@ after 3 ordinary cycles, wanted %@",
+        DlgRedrawHex (got), DlgRedrawHex (DlgRedrawDimmed (green))]];
+    }
+  if (after[0] != before[0] || after[1] != before[1] || after[2] != before[2])
+    {
+      [bad addObject: @"still drawing in the third cycle: not quiet"];
+    }
+  got = [self dlgGuardColourOf: a[0]];
+  if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+    {
+      [bad addObject: [NSString stringWithFormat: @"A's first tile %@", DlgRedrawHex (got)]];
+    }
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-stale" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-stale" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+
+  /* The same, but the dialog ends before any cycle: no dim anywhere after,
+     and quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, green);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, blue);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  [self dlgGuardEnd: pa];
+  [pa orderFront: nil];
+  [self dlgSameCycles: 2];
+  before[1] = a[1]->_draws;
+  [self dlgSameCycles: 1];
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"ended first: A's second tile %@", DlgRedrawHex (got)]];
+  if (!DlgRedrawNear (got, blue)) [bad addObject: [NSString stringWithFormat: @"A's second tile %@, wanted plain %@", DlgRedrawHex (got), DlgRedrawHex (blue)]];
+  got = [self dlgGuardColourOf: a[0]];
+  [seen addObject: [NSString stringWithFormat: @"A's first tile %@", DlgRedrawHex (got)]];
+  if (!DlgRedrawNear (got, blue)) [bad addObject: [NSString stringWithFormat: @"A's first tile %@, wanted plain %@", DlgRedrawHex (got), DlgRedrawHex (blue)]];
+  if (a[1]->_draws != before[1]) [bad addObject: @"still drawing: not quiet"];
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-ended" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-ended" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [pa orderOut: nil];
+  [self dlgGuardEnd: pb];
+
+  /* A tile that nests on every draw, into a tile inside it: any repair
+     redraws the nester, which nests again. The window must go quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pp = [self dlgGuardParentAt: 300 tiles: p count: 1];
+  p[1] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 15, 40, 30)]);
+  p[1]->_fill = RETAIN (blue);
+  [p[0] addSubview: p[1]];
+  p[0]->_nestTile = p[1];
+  p[0]->_nestAlways = YES;
+  ASSIGN (p[0]->_nestFill, blue);
+  [p[0] setNeedsDisplay: YES];
+  [pp displayIfNeeded];
+  [self dlgSameCycles: 3];
+  before[0] = p[0]->_draws; before[1] = p[1]->_draws;
+  [self dlgSameCycles: 3];
+  after[0] = p[0]->_draws; after[1] = p[1]->_draws;
+  [seen addObject: [NSString stringWithFormat: @"nester draws +%lu, inner +%lu over cycles 4-6; inner %@",
+    (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+    DlgRedrawHex ([self dlgGuardColourOf: p[1]])]];
+  if (after[0] != before[0] || after[1] != before[1]) [bad addObject: @"still drawing after 6 cycles: a redraw loop"];
+  p[0]->_nestTile = nil;
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-bounded" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-bounded" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pp];
 }
 
 - (void) checkDialogDimGuard
@@ -12100,6 +12230,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-redraw"])
     {
       [self checkDialogDimPartialRedraw];
+      [self checkDialogDimSameWindow];
       [self checkDialogDimGuard];
       [self finish];
       return;
@@ -12446,6 +12577,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSourceList];
   [self checkDialogOverlayOwnership];
   [self checkDialogDimPartialRedraw];
+  [self checkDialogDimSameWindow];
   [self checkDialogDimGuard];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
