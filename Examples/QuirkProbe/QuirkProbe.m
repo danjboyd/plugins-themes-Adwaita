@@ -1462,6 +1462,31 @@ DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
   [c orderOut: nil];
   [parent orderOut: nil];
 
+  /* No background of its own: GNUstep's -setBackgroundColor: takes nil
+     and -backgroundColor gives it back. The panel ends with nil again,
+     not with the dimmed colour. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  [a setBackgroundColor: nil];
+  if ([a backgroundColor] != nil)
+    {
+      [self skip: @"dialog-owner-nil-background" detail: @"this NSWindow won't keep a nil background"];
+    }
+  else
+    {
+      DlgOwnPost (willShow, parent, a);
+      DLGOWN_EXPECT ([a backgroundColor] != nil, @"shown: no dim taken");
+      DlgOwnPost (didEnd, parent, a);
+      DLGOWN_EXPECT ([a backgroundColor] == nil, ([NSString stringWithFormat: @"ended: background %@, not nil",
+        [a backgroundColor]]));
+      DLGOWN_EXPECT (DlgOwnOverlays (parent) == 0, @"ended: overlay left");
+      DLGOWN_REPORT (@"dialog-owner-nil-background");
+    }
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
 #undef DLGOWN_EXPECT
 #undef DLGOWN_REPORT
 }
