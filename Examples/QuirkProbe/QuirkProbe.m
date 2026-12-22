@@ -2290,6 +2290,72 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
 #undef DLGGUARD_REPORT
 }
 
+/* Separate from the redraw fix: a dialog's panel that moves or grows
+   after it's shown (TRDialog refits its content). Nothing tells the dim:
+   the shadow stays where the panel was, and the panel's corners keep the
+   window as it was under its old place. Reported as known. */
+- (void) checkDialogDimPanelMoved
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Moved"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (240, 120, 140, 120)]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint oldEdge, cornerAtNew;
+  NSColor *edgeBefore, *edgeAfter, *plainDim, *corner, *under;
+  NSImage *pattern;
+  NSBitmapImageRep *rep;
+  NSMutableArray *stale = [NSMutableArray array];
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  panel = [self dlgOwnPanelOver: parent at: 20 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 110)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  /* Just below the panel's old bottom edge, in its shadow. */
+  oldEdge = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 60, NSMinY ([panel frame]) - 4)] fromView: nil];
+  edgeBefore = DlgRedrawRead (parent, oldEdge);
+  plainDim = DlgRedrawRead (parent, [frameView convertPoint: NSMakePoint (20, 20) fromView: [parent contentView]]);
+
+  /* Over the red tile now, as a refit or a move would put it. */
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 250, NSMinY ([parent frame]) + 140)];
+  [parent displayIfNeeded];
+  edgeAfter = DlgRedrawRead (parent, oldEdge);
+  if (DlgRedrawNear (edgeAfter, edgeBefore) && DlgRedrawNear (edgeAfter, plainDim) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"shadow left at the old place (%@, plain dim %@)",
+        DlgRedrawHex (edgeAfter), DlgRedrawHex (plainDim)]];
+    }
+  /* The corner: what the panel shows there against what the window has
+     under it now. */
+  pattern = [[panel backgroundColor] patternImage];
+  rep = (pattern != nil) ? (NSBitmapImageRep *)[[pattern representations] objectAtIndex: 0] : nil;
+  cornerAtNew = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 1, NSMaxY ([panel frame]) - 2)] fromView: nil];
+  under = DlgRedrawRead (parent, cornerAtNew);
+  corner = ([rep isKindOfClass: [NSBitmapImageRep class]]) ? [rep colorAtX: 1 y: 1] : nil;
+  if (corner != nil && DlgRedrawNear (corner, under) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"corner shows %@, the window has %@ there now",
+        DlgRedrawHex (corner), DlgRedrawHex (under)]];
+    }
+  if ([stale count] > 0)
+    [self known: @"dialog-dim-panel-moved" detail: [stale componentsJoinedByString: @"; "]];
+  else
+    [self pass: @"dialog-dim-panel-moved" detail: @"shadow and corners follow the panel"];
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
 - (void) pass: (NSString *)ident detail: (NSString *)detail
 {
   _passed++;
@@ -12470,6 +12536,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkDialogDimPartialRedraw];
       [self checkDialogDimSameWindow];
       [self checkDialogDimLifetime];
+      [self checkDialogDimPanelMoved];
       [self checkDialogDimGuard];
       [self finish];
       return;
@@ -12818,6 +12885,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDialogDimPartialRedraw];
   [self checkDialogDimSameWindow];
   [self checkDialogDimLifetime];
+  [self checkDialogDimPanelMoved];
   [self checkDialogDimGuard];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
