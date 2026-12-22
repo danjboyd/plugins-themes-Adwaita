@@ -813,6 +813,31 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 - (void) checkPrimaryMenuInHeaderBar;
 @end
 
+/* An opaque view of one colour that counts its draws (goal #2218). */
+@interface QuirkProbeDimTile : NSView
+{
+@public
+  NSColor *_fill;
+  NSUInteger _draws;
+}
+@end
+
+@implementation QuirkProbeDimTile
+
+- (BOOL) isOpaque
+{
+  return YES;
+}
+
+- (void) drawRect: (NSRect)dirty
+{
+  _draws++;
+  [_fill set];
+  NSRectFill (dirty);
+}
+
+@end
+
 /* An icon-only toolbar as a GNOME-style app makes it: an image item and a
    34pt button (libadwaita's size) as a view item. */
 @interface QuirkProbeRowToolbarDelegate : NSObject
@@ -1489,6 +1514,224 @@ DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
 
 #undef DLGOWN_EXPECT
 #undef DLGOWN_REPORT
+}
+
+/* A dialog's dim over a window whose content repaints part of itself
+   (goal #2218). libs-gui sends a view's dirty rect only up to its first
+   opaque ancestor, so an opaque view, or the toolbar in its own row
+   (opaque: its background has alpha 1), repaints without the overlay
+   drawn over it. The window's buffer is read as it is, never re-rendered
+   to look: cacheDisplayInRect: would redraw it all and hide the bug. */
+static NSString *
+DlgRedrawHex (NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  if (rgb == nil)
+    {
+      return @"none";
+    }
+  return [NSString stringWithFormat: @"#%02x%02x%02x",
+    (int)lround ([rgb redComponent] * 255), (int)lround ([rgb greenComponent] * 255),
+    (int)lround ([rgb blueComponent] * 255)];
+}
+
+/* What the window's buffer holds at a frame-view point, read without
+   drawing. */
+static NSColor *
+DlgRedrawRead (NSWindow *window, NSPoint point)
+{
+  NSView *frameView = [[window contentView] superview];
+  NSBitmapImageRep *rep;
+  NSColor *color;
+
+  [frameView lockFocus];
+  rep = [[NSBitmapImageRep alloc] initWithFocusedViewRect: NSMakeRect (floor (point.x), floor (point.y), 1, 1)];
+  [frameView unlockFocus];
+  color = [[rep colorAtX: 0 y: 0] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  RELEASE (rep);
+  return color;
+}
+
+/* c under the light dim: 14% of (0, 0, 6/255). */
+static NSColor *
+DlgRedrawDimmed (NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  return [NSColor colorWithCalibratedRed: [rgb redComponent] * 0.86
+                                   green: [rgb greenComponent] * 0.86
+                                    blue: [rgb blueComponent] * 0.86 + (6.0 / 255) * 0.14
+                                   alpha: 1];
+}
+
+static BOOL
+DlgRedrawNear (NSColor *a, NSColor *b)
+{
+  NSColor *x = [a colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *y = [b colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  return x != nil && y != nil
+    && fabs ([x redComponent] - [y redComponent]) * 255 <= 3
+    && fabs ([x greenComponent] - [y greenComponent]) * 255 <= 3
+    && fabs ([x blueComponent] - [y blueComponent]) * 255 <= 3;
+}
+
+- (void) checkDialogDimPartialRedraw
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent;
+  NSView *frameView;
+  QuirkProbeDimTile *tileA, *tileB;
+  NSPanel *p1, *p2;
+  NSPoint atA, atPlain;
+  NSColor *plain, *got;
+  NSArray *steps;
+  NSUInteger i, bDraws;
+
+#define DLGREDRAW_EXPECT(what, point, want) do { \
+    got = DlgRedrawRead (parent, (point)); \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+
+  parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Redraw"];
+  tileA = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  tileB = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (300, 20, 80, 60)]);
+  tileA->_fill = RETAIN (red);
+  tileB->_fill = RETAIN (grey);
+  [[parent contentView] addSubview: tileA];
+  [[parent contentView] addSubview: tileB];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atA = [frameView convertPoint: NSMakePoint (40, 40) fromView: tileA];
+  atPlain = [frameView convertPoint: NSMakePoint (150, 40) fromView: [parent contentView]];
+  plain = DlgRedrawRead (parent, atPlain);
+  [seen addObject: [NSString stringWithFormat: @"plain undimmed %@", DlgRedrawHex (plain)]];
+
+  /* Up high and to the right: its shadow (54px at most) stays off the
+     samples. */
+  p1 = [self dlgOwnPanelOver: parent at: 150 colour: grey];
+  [p1 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 150, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, p1);
+  [parent display];
+  DLGREDRAW_EXPECT (@"shown, A", atA, DlgRedrawDimmed (red));
+  DLGREDRAW_EXPECT (@"shown, plain", atPlain, DlgRedrawDimmed (plain));
+
+  /* A alone repaints, again and again: dimmed each time, once. */
+  bDraws = tileB->_draws;
+  steps = [NSArray arrayWithObjects: green, blue, red, nil];
+  for (i = 0; i < [steps count]; i++)
+    {
+      ASSIGN (tileA->_fill, [steps objectAtIndex: i]);
+      [tileA setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      DLGREDRAW_EXPECT (([NSString stringWithFormat: @"repaint %lu, A", (unsigned long)i + 1]),
+        atA, DlgRedrawDimmed ([steps objectAtIndex: i]));
+    }
+  DLGREDRAW_EXPECT (@"after repaints, plain", atPlain, DlgRedrawDimmed (plain));
+  if (tileB->_draws != bDraws)
+    {
+      [bad addObject: [NSString stringWithFormat: @"B drew %lu times during A's repaints: not a partial pass",
+        (unsigned long)(tileB->_draws - bDraws)]];
+    }
+
+  /* Two dialogs: one ends, the dim stays for the other's sake. */
+  p2 = [self dlgOwnPanelOver: parent at: 260 colour: grey];
+  [p2 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, p2);
+  DlgOwnPost (didEnd, parent, p1);
+  ASSIGN (tileA->_fill, green);
+  [tileA setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGREDRAW_EXPECT (@"one of two ended, A", atA, DlgRedrawDimmed (green));
+  DlgOwnPost (didEnd, parent, p2);
+  [parent displayIfNeeded];
+  ASSIGN (tileA->_fill, blue);
+  [tileA setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGREDRAW_EXPECT (@"both ended, A", atA, blue);
+  DLGREDRAW_EXPECT (@"both ended, plain", atPlain, plain);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-partial-redraw" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-partial-redraw" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [p1 orderOut: nil];
+  [p2 orderOut: nil];
+  [parent orderOut: nil];
+
+  /* The toolbar in its own row. */
+  {
+    QuirkProbeRowToolbarDelegate *delegate = [QuirkProbeRowToolbarDelegate new];
+    NSToolbar *toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeDimRow"]);
+    NSView *toolbarView;
+    NSRect toolbarFrame;
+    NSPoint atBar;
+    NSColor *bar;
+    NSUInteger contentDraws;
+
+    bad = [NSMutableArray array];
+    seen = [NSMutableArray array];
+    parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 200) title: @"QuirkProbe Dialog Redraw Toolbar"];
+    tileA = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+    tileA->_fill = RETAIN (grey);
+    [[parent contentView] addSubview: tileA];
+    [toolbar setDelegate: delegate];
+    [parent setToolbar: toolbar];
+    [parent orderFront: nil];
+    [parent display];
+    frameView = [[parent contentView] superview];
+    toolbarView = QuirkProbeFindViewOfClass (frameView, NSClassFromString (@"GSToolbarView"));
+    if (toolbarView == nil || [toolbarView window] != parent
+        || ([frameView respondsToSelector: @selector(holdsToolbarInBar)] && [(id)frameView holdsToolbarInBar]))
+      {
+        [self skip: @"dialog-dim-toolbar-row-redraw" detail: @"no toolbar in its own row here"];
+        [parent orderOut: nil];
+        return;
+      }
+    toolbarFrame = [frameView convertRect: [toolbarView bounds] fromView: toolbarView];
+    atBar = NSMakePoint (NSMaxX (toolbarFrame) - 12, NSMidY (toolbarFrame));
+    bar = DlgRedrawRead (parent, atBar);
+    [seen addObject: [NSString stringWithFormat: @"toolbar opaque %@, undimmed %@",
+      [toolbarView isOpaque] ? @"yes" : @"no", DlgRedrawHex (bar)]];
+    p1 = [self dlgOwnPanelOver: parent at: 20 colour: grey];
+    [p1 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 20, NSMinY ([parent frame]) + 10)];
+    DlgOwnPost (willShow, parent, p1);
+    [parent display];
+    DLGREDRAW_EXPECT (@"shown, toolbar", atBar, DlgRedrawDimmed (bar));
+    contentDraws = tileA->_draws;
+    [toolbarView setNeedsDisplay: YES];
+    [parent displayIfNeeded];
+    DLGREDRAW_EXPECT (@"toolbar repainted", atBar, DlgRedrawDimmed (bar));
+    if (tileA->_draws != contentDraws)
+      {
+        [bad addObject: @"the content drew during the toolbar's repaint: not a partial pass"];
+      }
+    DlgOwnPost (didEnd, parent, p1);
+    [parent displayIfNeeded];
+    [toolbarView setNeedsDisplay: YES];
+    [parent displayIfNeeded];
+    DLGREDRAW_EXPECT (@"ended, toolbar", atBar, bar);
+    if ([bad count] == 0)
+      [self pass: @"dialog-dim-toolbar-row-redraw" detail: [seen componentsJoinedByString: @"; "]];
+    else
+      [self fail: @"dialog-dim-toolbar-row-redraw" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+        [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+    [p1 orderOut: nil];
+    [parent orderOut: nil];
+  }
+#undef DLGREDRAW_EXPECT
 }
 
 - (void) pass: (NSString *)ident detail: (NSString *)detail
@@ -11665,6 +11908,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self finish];
       return;
     }
+  /* -ProbeOnly dialog-redraw: a dialog's dim when part of the window repaints. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-redraw"])
+    {
+      [self checkDialogDimPartialRedraw];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
     {
@@ -12006,6 +12256,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDropDownEmpty];
   [self checkSourceList];
   [self checkDialogOverlayOwnership];
+  [self checkDialogDimPartialRedraw];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
      delegate turns the menu bar off, and a Preferences window whose
