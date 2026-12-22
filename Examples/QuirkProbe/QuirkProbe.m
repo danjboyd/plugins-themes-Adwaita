@@ -825,6 +825,12 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 @public
   NSColor *_fill;
   NSUInteger _draws;
+  /* Test hooks (dialog-dim-guard): raise from -isHiddenOrHasHiddenAncestor
+     this many times; and, once, while drawing, repaint another tile and
+     have its window display (a nested pass). */
+  NSUInteger _raises;
+  QuirkProbeDimTile *_nestTile;
+  NSColor *_nestFill;
 }
 @end
 
@@ -835,11 +841,30 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   return YES;
 }
 
+- (BOOL) isHiddenOrHasHiddenAncestor
+{
+  if (_raises > 0)
+    {
+      _raises--;
+      [NSException raise: @"QuirkProbeDimTileRaise" format: @"raised by the test tile"];
+    }
+  return [super isHiddenOrHasHiddenAncestor];
+}
+
 - (void) drawRect: (NSRect)dirty
 {
+  QuirkProbeDimTile *nest = _nestTile;
+
   _draws++;
   [_fill set];
   NSRectFill (dirty);
+  if (nest != nil)
+    {
+      _nestTile = nil;
+      ASSIGN (nest->_fill, _nestFill);
+      [nest setNeedsDisplay: YES];
+      [[nest window] displayIfNeeded];
+    }
 }
 
 @end
@@ -1743,6 +1768,158 @@ DlgRedrawNear (NSColor *a, NSColor *b)
     [parent orderOut: nil];
   }
 #undef DLGREDRAW_EXPECT
+}
+
+/* The redraw repair's guard (goal #2218 review): an exception while the
+   theme gathers the dirty rects, and one window's pass displaying another
+   window (and that one coming back) while it draws. Two dimmed parents. */
+- (NSWindow *) dlgGuardParentAt: (CGFloat)y tiles: (QuirkProbeDimTile **)tiles count: (NSUInteger)count
+{
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, y, 400, 200) title: @"QuirkProbe Dialog Guard"];
+  NSPanel *panel;
+  NSUInteger i;
+
+  for (i = 0; i < count; i++)
+    {
+      tiles[i] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20 + 100 * i, 20, 80, 60)]);
+      tiles[i]->_fill = RETAIN (red);
+      [[parent contentView] addSubview: tiles[i]];
+    }
+  [parent orderFront: nil];
+  [parent display];
+  panel = [self dlgOwnPanelOver: parent at: 0 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 120)];
+  DlgOwnPost (@"TRDialogWillShowNotification", parent, panel);
+  [parent display];
+  return parent;
+}
+
+- (NSColor *) dlgGuardColourOf: (QuirkProbeDimTile *)tile
+{
+  NSView *frameView = [[[tile window] contentView] superview];
+
+  return DlgRedrawRead ([tile window], [frameView convertPoint: NSMakePoint (40, 30) fromView: tile]);
+}
+
+- (void) dlgGuardEnd: (NSWindow *)parent
+{
+  NSWindow *panel;
+  NSUInteger guard = 0;
+
+  while ((panel = DlgOwnTarget (parent)) != nil && guard++ < 8)
+    {
+      DlgOwnPost (@"TRDialogDidEndNotification", parent, panel);
+      [panel orderOut: nil];
+    }
+  [parent orderOut: nil];
+}
+
+- (void) checkDialogDimGuard
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1];
+  NSWindow *pa, *pb;
+  NSMutableArray *bad, *seen;
+  NSColor *got;
+  BOOL raised;
+
+#define DLGGUARD_EXPECT(what, tile, want) do { \
+    got = [self dlgGuardColourOf: (tile)]; \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+#define DLGGUARD_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: [seen componentsJoinedByString: @"; "]]; \
+    else [self fail: (ident) detail: [NSString stringWithFormat: @"%@ [seen: %@]", \
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]]; } while (0)
+
+  /* A's pass displays B: both are dimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A", a[0], DlgRedrawDimmed (blue));
+  DLGGUARD_EXPECT (@"B, drawn inside A's pass", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-nested");
+
+  /* A's pass displays B, whose pass displays A again (the same-window
+     control): A's nested call gets the plain pass, nothing loops, and
+     both windows repair their next repaints. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, blue);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A", a[0], DlgRedrawDimmed (green));
+  DLGGUARD_EXPECT (@"B, inside A", b[0], DlgRedrawDimmed (blue));
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"A's second tile, inside B inside A %@ (%@)", DlgRedrawHex (got),
+    DlgRedrawNear (got, DlgRedrawDimmed (green)) ? @"dimmed" : @"plain pass, not repaired"]];
+  ASSIGN (a[1]->_fill, blue);
+  [a[1] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A's second tile, next repaint", a[1], DlgRedrawDimmed (blue));
+  ASSIGN (b[0]->_fill, green);
+  [b[0] setNeedsDisplay: YES];
+  [pb displayIfNeeded];
+  DLGGUARD_EXPECT (@"B, next repaint", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-nested-return");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+  /* Last: before the fix, the exception leaves the guard set for the
+     rest of the process. */
+  /* An exception while the dirty rects are gathered: it reaches the
+     caller, and the next repaint, in that window or another, is dimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_raises = 1;
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  raised = NO;
+  NS_DURING
+    {
+      [pa displayIfNeeded];
+    }
+  NS_HANDLER
+    {
+      raised = [[localException name] isEqualToString: @"QuirkProbeDimTileRaise"];
+    }
+  NS_ENDHANDLER
+  [seen addObject: raised ? @"raised to the caller" : @"not raised"];
+  if (raised == NO)
+    {
+      [bad addObject: @"the exception didn't reach the caller"];
+    }
+  a[0]->_raises = 0;
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"after, same window", a[0], DlgRedrawDimmed (blue));
+  ASSIGN (b[0]->_fill, green);
+  [b[0] setNeedsDisplay: YES];
+  [pb displayIfNeeded];
+  DLGGUARD_EXPECT (@"after, other window", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-exception");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+
+#undef DLGGUARD_EXPECT
+#undef DLGGUARD_REPORT
 }
 
 - (void) pass: (NSString *)ident detail: (NSString *)detail
@@ -11923,6 +12100,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-redraw"])
     {
       [self checkDialogDimPartialRedraw];
+      [self checkDialogDimGuard];
       [self finish];
       return;
     }
@@ -12268,6 +12446,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkSourceList];
   [self checkDialogOverlayOwnership];
   [self checkDialogDimPartialRedraw];
+  [self checkDialogDimGuard];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
      delegate turns the menu bar off, and a Preferences window whose
