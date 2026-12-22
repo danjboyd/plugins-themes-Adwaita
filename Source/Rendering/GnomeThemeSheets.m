@@ -774,6 +774,10 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
      otherwise every window gets the plain pass. */
   static Ivar invalidIvar = NULL;
   static BOOL invalidIvarChecked = NO;
+  /* Per window: what its own nested pass drew plainly, waiting for the
+     outer pass to end; and whether the pass now running is that repair. */
+  static NSMapTable *pending = NULL;
+  static NSHashTable *repaired = NULL;
   DisplayIfNeededIMP originalIMP
     = (DisplayIfNeededIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
   NSWindow *window = (NSWindow *)self;
@@ -794,8 +798,39 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
     {
       active = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
     }
-  if (invalidIvar == NULL || [window viewsNeedDisplay] == NO || NSHashGet (active, self) != NULL)
+  if (pending == NULL)
     {
+      pending = NSCreateMapTable (NSNonOwnedPointerMapKeyCallBacks, NSObjectMapValueCallBacks, 4);
+      repaired = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
+    }
+  if (invalidIvar == NULL || [window viewsNeedDisplay] == NO)
+    {
+      originalIMP (self, _cmd);
+      return;
+    }
+  if (NSHashGet (active, self) != NULL)
+    {
+      /* Its own pass is running: this one draws plainly. Note what it will
+	 draw (only reading, nothing is marked mid-draw), to be repaired
+	 once the outer pass is over. */
+      NSView *frameView = [[window contentView] superview];
+      GnomeThemeDialogOverlay *overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
+
+      if (overlay != nil)
+	{
+	  NSRect dirty = NSZeroRect;
+	  NSValue *before = NSMapGet (pending, self);
+
+	  GnomeThemeDialogDimCollect (frameView, frameView, overlay, invalidIvar, &dirty);
+	  if (before != nil)
+	    {
+	      dirty = NSUnionRect (dirty, [before rectValue]);
+	    }
+	  if (NSIsEmptyRect (dirty) == NO)
+	    {
+	      NSMapInsert (pending, self, [NSValue valueWithRect: dirty]);
+	    }
+	}
       originalIMP (self, _cmd);
       return;
     }
@@ -823,10 +858,31 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
   NS_HANDLER
     {
       NSHashRemove (active, self);
+      NSMapRemove (pending, self);
+      NSHashRemove (repaired, self);
       [localException raise];
     }
   NS_ENDHANDLER
   NSHashRemove (active, self);
+  /* What a nested pass drew plainly: marked now that the pass is over,
+     and drawn, dimmed, in the window's next ordinary display. At most one
+     such repair in a row: if the repair's own pass leaves more (a view
+     that nests on every draw), it's dropped, so nothing loops. */
+  {
+    NSValue *left = RETAIN (NSMapGet (pending, self));
+    BOOL wasRepair = (NSHashGet (repaired, self) != NULL);
+
+    NSMapRemove (pending, self);
+    NSHashRemove (repaired, self);
+    if (left != nil && wasRepair == NO && GnomeThemeDialogOverlayOf (window) != nil)
+      {
+	NSView *frameView = [[window contentView] superview];
+
+	[frameView setNeedsDisplayInRect: NSIntersectionRect ([left rectValue], [frameView bounds])];
+	NSHashInsert (repaired, self);
+      }
+    RELEASE (left);
+  }
 }
 @end
 
