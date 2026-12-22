@@ -3270,6 +3270,77 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* Segments too small for the raised toggle (6px or less across either
+   way, after its 3px inset): nothing is drawn outside the control, where a
+   negative toggle rect used to fill (gnustep-tools-lead's review of #168).
+   Each control is drawn alone in a window; every pixel outside its frame
+   must stay the window colour. */
+- (void) checkSegmentSmallFrames
+{
+  NSSize sizes[4] = { { 6, 24 }, { 24, 6 }, { 4, 4 }, { 9, 9 } };
+  NSMutableString *detail = [NSMutableString string];
+  BOOL ok = YES;
+  int i;
+
+  for (i = 0; i < 4; i++)
+    {
+      NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 120, 80) title: @"QuirkProbe Small Segments"];
+      NSSegmentedControl *control = AUTORELEASE ([[NSSegmentedControl alloc]
+        initWithFrame: NSMakeRect (40, 30, sizes[i].width * 2, sizes[i].height)]);
+      NSBitmapImageRep *rep;
+      NSUInteger window3[3], px[3];
+      NSInteger x, y, outside = 0;
+      NSRect frame;
+
+      [control setSegmentCount: 2];
+      [control setWidth: sizes[i].width forSegment: 0];
+      [control setWidth: sizes[i].width forSegment: 1];
+      [control setSelectedSegment: 0];
+      [[window contentView] addSubview: control];
+      [window orderFront: nil];
+      [window display];
+      rep = QuirkProbeRender ([window contentView]);
+      frame = [control frame];
+      QuirkProbePixelAt (rep, 2, 2, window3);
+      for (y = 0; y < (NSInteger)[rep pixelsHigh]; y++)
+        {
+          for (x = 0; x < (NSInteger)[rep pixelsWide]; x++)
+            {
+              /* The bitmap's rows run top down; the content view isn't
+                 flipped. Two pixels round the frame are left for the
+                 control's own outline and anti-aliasing. */
+              NSPoint p = NSMakePoint (x + 0.5, [rep pixelsHigh] - y - 0.5);
+
+              if (NSPointInRect (p, NSInsetRect (frame, -2.0, -2.0)))
+                {
+                  continue;
+                }
+              QuirkProbePixelAt (rep, x, y, px);
+              if (labs ((long)px[0] - (long)window3[0]) > 2 || labs ((long)px[1] - (long)window3[1]) > 2
+                || labs ((long)px[2] - (long)window3[2]) > 2)
+                {
+                  outside++;
+                }
+            }
+        }
+      [window orderOut: nil];
+      if (outside != 0)
+        {
+          ok = NO;
+        }
+      [detail appendFormat: @"%s%gx%g segments: %ld px drawn outside", i ? "; " : "",
+        sizes[i].width, sizes[i].height, (long)outside];
+    }
+  if (ok)
+    {
+      [self pass: @"segment-small-frames" detail: detail];
+    }
+  else
+    {
+      [self fail: @"segment-small-frames" detail: detail];
+    }
+}
+
 - (void) checkSegmentedSelection
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segments"];
@@ -3302,8 +3373,11 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
 
   detail = [NSString stringWithFormat: @"r+g+b: window %lu, unselected segment %lu, selected %lu",
     (unsigned long)background, (unsigned long)fills[0], (unsigned long)fills[1]];
-  if (labs ((long)fills[1] - (long)fills[0]) >= 60
-    && labs ((long)fills[1] - (long)background) > labs ((long)fills[0] - (long)background))
+  /* libadwaita 1.7's toggle group: the selected toggle is raised, lighter
+     than the trough round it (white, or white at 20% in the dark palette),
+     and the trough itself stands apart from the window. */
+  if ((long)fills[1] - (long)fills[0] >= 40
+    && labs ((long)fills[0] - (long)background) >= 15)
     {
       [self pass: @"segment-selected-visible" detail: detail];
     }
@@ -3313,11 +3387,10 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
-/* Between two unselected segments, libadwaita's linked buttons overlap
-   by 1px, and their translucent fills over each other read as a
-   separator: one column, the fill taken 10-30 (of 255) further from the
-   window (darker in the light palette, lighter in the dark). High
-   contrast's is the outline, the foreground at 50%: further still. */
+/* Between two unselected toggles, libadwaita's toggle group draws a
+   separator: one column, the foreground at 15% over the trough, so 10-30
+   (of 255) further from the window (darker in the light palette, lighter
+   in the dark). High contrast's is at 50%: further still. */
 - (void) checkSegmentSeparator
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (40, 200, 300, 80) title: @"QuirkProbe Segment Separator"];
@@ -11098,6 +11171,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkHeaderBarToolbarLive];
   [self checkHeaderBarToolbarPriorityOverflow];
       [self checkSegmentedSelection];
+      [self checkSegmentSmallFrames];
+  [self checkSegmentSmallFrames];
       [self checkSegmentDrawLeak];
       [self checkSegmentSeparator];
       [self checkSegmentedDisabled];
@@ -11209,6 +11284,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkToolbarViewItemWidth];
   [self checkToolbarPriorityOverflow];
   [self checkSegmentedSelection];
+  [self checkSegmentSmallFrames];
   [self checkSegmentDrawLeak];
   [self checkSegmentSeparator];
       [self checkSegmentedDisabled];

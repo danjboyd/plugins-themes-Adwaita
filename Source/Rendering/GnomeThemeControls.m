@@ -2592,6 +2592,17 @@ GnomeThemeDrawTabLabel(NSString *label,
 
 /* Whether the segment being drawn is enabled: -drawSegment:inFrame:withView:
    knows the segment, -drawSegmentedControlSegment:... only the cell. */
+/* Whether a colour is dark (the dark palette's window, say): its luma
+   below half, as the colour well's swatch edge decides. */
+static BOOL
+GnomeThemeColorIsDark(NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  return rgb != nil && 0.30 * [rgb redComponent] + 0.59 * [rgb greenComponent]
+    + 0.11 * [rgb blueComponent] < 0.5;
+}
+
 static BOOL GnomeThemeSegmentBeingDrawnIsEnabled = YES;
 /* Whether the segment being drawn and the one before it are both
    unselected: libadwaita's linked buttons overlap by 1px there, and the
@@ -2623,72 +2634,107 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
   (void)style;
   (void)controlView;
 
-  /* Linked buttons have no outline or separators in libadwaita; high
-     contrast outlines them and separates them with the foreground at 50%. */
-  borderColor = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
-  /* libadwaita's linked buttons: a button's colour, and when checked the
-     foreground at 30% over the window, so the selected segment stands out
-     darker in the light palette and lighter in the dark one
+  /* libadwaita 1.7's AdwToggleGroup (GNOME 48: Settings' "24-hour / AM/PM",
+     the HIG's toggle groups): a trough of the foreground at 10% over the
+     window, 9px round, and the selected segment raised inside it, 3px in
+     and 6px round, in the active-toggle colour (white; in the dark palette
+     white at 20% over the trough) with a soft shadow, and a short separator between two unselected toggles.
+     High contrast keeps an outline round the trough. Replaces GTK 3's
+     linked toggle buttons, whose selected segment was darker
      (plugins-themes-Adwaita#7). */
-  if (selected)
-    {
-      segmentFill = GnomeThemeColor (self, @"GnomeThemeButtonPressedColor",
-                                            GnomeThemeBlend (windowFill, textColor, 0.30));
-    }
-  else
-    {
-      segmentFill = GnomeThemeColor (self, @"GnomeThemeButtonColor",
-                                            GnomeThemeBlend (segmentFill, baseFill, 0.4));
-    }
+  {
+    BOOL dark = GnomeThemeColorIsDark (windowFill);
+    NSColor *trough = GnomeThemeBlend (windowFill, textColor, 0.10);
+    NSColor *activeFill = dark ? GnomeThemeBlend (trough, [NSColor whiteColor], 0.20)
+                               : [NSColor whiteColor];
+    CGFloat troughRadius = MIN (9.0, floor (NSHeight (cellFrame) / 2.0));
+    NSRect troughRect = cellFrame;
+    NSBezierPath *troughPath;
 
-  /* The overlap's colour: the button's fill once more over itself,
-     measured in GTK as 9% of the way to the text colour (#d5d5d6 light,
-     #4a4a4d dark). High contrast's own separator is the outline below. */
-  separatorFill = GnomeThemeBlend (segmentFill, textColor, 0.09);
-  if (disabled)
-    {
-      segmentFill = GnomeThemeBlend (segmentFill, windowFill, 0.5);
-      separatorFill = GnomeThemeBlend (separatorFill, windowFill, 0.5);
-      if (borderColor != nil)
-        {
-          borderColor = GnomeThemeBlend (borderColor, windowFill, 0.6);
-        }
-    }
+    borderColor = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
+    if (disabled)
+      {
+        trough = GnomeThemeBlend (trough, windowFill, 0.5);
+        activeFill = GnomeThemeBlend (activeFill, trough, 0.5);
+      }
+    /* Each segment draws its part of the one trough: rounded only at the
+       control's ends, and overlapping its neighbour by a pixel so no seam
+       shows between them. */
+    if (roundedLeft == NO)
+      {
+        troughRect.origin.x -= 1.0;
+        troughRect.size.width += 1.0;
+      }
+    if (roundedRight == NO)
+      {
+        troughRect.size.width += 1.0;
+      }
+    troughPath = GnomeThemeSegmentedControlPath (troughRect, troughRadius, roundedLeft, roundedRight);
+    [trough set];
+    [troughPath fill];
+    if (borderColor != nil)
+      {
+        /* High contrast: one outline round the whole group, as libadwaita's
+           inset 1px. Each segment strokes the group's outline extended past
+           its inner edges and clipped to its own part, so no line shows
+           between segments. */
+        NSRect outlineRect = troughRect;
+        NSBezierPath *outline;
 
-  if (roundedLeft == NO)
-    {
-      drawRect.origin.x -= interiorOverlap;
-      drawRect.size.width += interiorOverlap;
-    }
-  if (roundedRight == NO)
-    {
-      drawRect.size.width += interiorOverlap;
-    }
+        if (roundedLeft == NO)
+          {
+            outlineRect.origin.x -= troughRadius + 2.0;
+            outlineRect.size.width += troughRadius + 2.0;
+          }
+        if (roundedRight == NO)
+          {
+            outlineRect.size.width += troughRadius + 2.0;
+          }
+        outline = GnomeThemeSegmentedControlPath (NSInsetRect (outlineRect, 0.5, 0.5),
+                                                  MAX (0.0, troughRadius - 0.5), YES, YES);
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip (troughRect);
+        [(disabled ? GnomeThemeBlend (borderColor, windowFill, 0.6) : borderColor) set];
+        [outline setLineWidth: 1.0];
+        [outline stroke];
+        [NSGraphicsContext restoreGraphicsState];
+      }
+    /* The raised toggle sits 3px inside the segment; a segment 6px or
+       less across either way has no room for it (NSInsetRect doesn't stop
+       at zero, and a negative rect fills outside the segment). Its radius
+       is clamped to the toggle's width too, by GnomeThemeRoundedPath. */
+    if (selected && NSWidth (cellFrame) > 6.0 && NSHeight (cellFrame) > 6.0)
+      {
+        NSRect toggle = NSInsetRect (cellFrame, 3.0, 3.0);
+        CGFloat toggleRadius = MIN (6.0, floor (MIN (NSWidth (toggle), NSHeight (toggle)) / 2.0));
 
-  path = GnomeThemeSegmentedControlPath (drawRect, radius, roundedLeft, roundedRight);
-  [segmentFill set];
-  [path fill];
-  if (borderColor == nil)
-    {
-      if (roundedLeft == NO && selected == NO && GnomeThemeSegmentBeingDrawnFollowsUnselected)
-        {
-          [separatorFill set];
-          NSRectFillUsingOperation (NSMakeRect (floor (NSMinX (cellFrame)), NSMinY (drawRect),
-                                                1.0, NSHeight (drawRect)),
-                                    NSCompositeSourceOver);
-        }
-      return;
-    }
-  [borderColor set];
-  [path setLineWidth: 1.0];
-  [path stroke];
+        if (disabled == NO && dark == NO)
+          {
+            /* libadwaita's 0 1px 3px 1px at 7%, as one soft step below. */
+            [[[NSColor colorWithCalibratedRed: 0.0 green: 0.0 blue: 6.0 / 255.0 alpha: 1.0]
+               colorWithAlphaComponent: 0.07] set];
+            [GnomeThemeRoundedPath (NSOffsetRect (NSInsetRect (toggle, -1.0, -1.0), 0.0, -1.0),
+                                    toggleRadius + 1.0) fill];
+          }
+        [activeFill set];
+        [GnomeThemeRoundedPath (toggle, toggleRadius) fill];
+      }
+    /* Between two unselected toggles, libadwaita's separator: 1px of the
+       foreground at the border opacity (15%; high contrast 50%) over the
+       trough, 6px clear of its top and bottom. Hidden beside the selected
+       toggle. */
+    if (selected == NO && roundedLeft == NO && GnomeThemeSegmentBeingDrawnFollowsUnselected)
+      {
+        CGFloat inset = MIN (6.0, floor (NSHeight (cellFrame) / 4.0));
+        NSColor *line = GnomeThemeBlend (trough, textColor, borderColor != nil ? 0.50 : 0.15);
 
-  if (roundedLeft == NO)
-    {
-      [borderColor set];
-      [NSBezierPath strokeLineFromPoint: NSMakePoint (NSMinX (drawRect), NSMinY (drawRect) + 1.0)
-                                toPoint: NSMakePoint (NSMinX (drawRect), NSMaxY (drawRect) - 1.0)];
-    }
+        [line set];
+        NSRectFill (NSMakeRect (floor (NSMinX (cellFrame)), NSMinY (cellFrame) + inset,
+                                1.0, NSHeight (cellFrame) - 2.0 * inset));
+      }
+    (void)drawRect; (void)interiorOverlap; (void)radius; (void)path; (void)separatorFill;
+    (void)segmentFill; (void)baseFill;
+  }
 }
 
 - (void) drawBorderType: (NSBorderType)aType
