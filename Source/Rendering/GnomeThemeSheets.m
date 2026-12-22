@@ -64,9 +64,15 @@
 {
 @public
   NSWindow *_parent; /* not retained: the overlay is its subview */
-  NSWindow *_panel;  /* retained until the dialog ends or either window
-			closes: Trellis owns it and may let it go first */
-  NSColor *_panelBackground; /* the panel's own, put back at the end */
+  /* The dialogs' panels up over the window, oldest first, each retained
+     until its dialog ends or either window closes (Trellis owns them and
+     may let one go first); two TRDialogs may be up on one window, and
+     either may end first. The dim stays until the last one ends. */
+  NSMutableArray *_panels;
+  NSMutableArray *_panelBackgrounds; /* each panel's own (NSNull for
+					none), put back when it ends */
+  NSWindow *_panel;  /* the newest, which the shadow and the corners
+			follow; not retained apart from _panels */
 }
 @end
 
@@ -286,19 +292,21 @@ GnomeThemeDialogShadowLayer (NSRect rect, CGFloat radius, CGFloat y,
 
 - (void) dealloc
 {
-  RELEASE (_panel);
-  RELEASE (_panelBackground);
+  RELEASE (_panels);
+  RELEASE (_panelBackgrounds);
   [super dealloc];
 }
 
-- (id) initWithParent: (NSWindow *)parent panel: (NSWindow *)panel
+- (id) initWithParent: (NSWindow *)parent
 {
   /* All of the window, its header bar too, as libadwaita dims it. */
   self = [super initWithFrame: [[[parent contentView] superview] bounds]];
   if (self != nil)
     {
       _parent = parent;
-      _panel = RETAIN (panel);
+      _panels = [NSMutableArray new];
+      _panelBackgrounds = [NSMutableArray new];
+      _panel = nil;
       [self setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     }
   return self;
@@ -372,10 +380,6 @@ GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
     {
       return;
     }
-  if (overlay->_panelBackground == nil)
-    {
-      ASSIGN (overlay->_panelBackground, [panel backgroundColor]);
-    }
   under = [[overlay->_parent backgroundColor]
 	    colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   if (under == nil)
@@ -421,18 +425,60 @@ GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
   [panel display];
 }
 
+/* A dialog's panel comes up over the window: kept, with its own
+   background to put back when it ends, and the newest. NO when it was
+   already up (a second WillShow for it). */
+static BOOL
+GnomeThemeDialogOverlayAddPanel (GnomeThemeDialogOverlay *overlay, NSWindow *panel)
+{
+  NSColor *own;
+
+  if (panel == nil || [overlay->_panels indexOfObjectIdenticalTo: panel] != NSNotFound)
+    {
+      return NO;
+    }
+  own = [panel backgroundColor];
+  [overlay->_panels addObject: panel];
+  [overlay->_panelBackgrounds addObject: (own != nil) ? (id)own : (id)[NSNull null]];
+  overlay->_panel = panel;
+  return YES;
+}
+
+/* A dialog's panel is gone: its background back, and the newest of the
+   others (if any) is the one the shadow follows. NO when the overlay
+   never had it (a DidEnd for another window's dialog, or a second one). */
+static BOOL
+GnomeThemeDialogOverlayRemovePanel (GnomeThemeDialogOverlay *overlay, NSWindow *panel)
+{
+  NSUInteger i = (panel != nil) ? [overlay->_panels indexOfObjectIdenticalTo: panel] : NSNotFound;
+  id own;
+
+  if (i == NSNotFound)
+    {
+      return NO;
+    }
+  own = [overlay->_panelBackgrounds objectAtIndex: i];
+  if (own != [NSNull null])
+    {
+      [panel setBackgroundColor: own];
+    }
+  [overlay->_panelBackgrounds removeObjectAtIndex: i];
+  [overlay->_panels removeObjectAtIndex: i];
+  overlay->_panel = [overlay->_panels lastObject];
+  return YES;
+}
+
 static void
 GnomeThemeDialogPanelGiveBack (GnomeThemeDialogOverlay *overlay)
 {
-  if (overlay->_panel != nil && overlay->_panelBackground != nil)
+  while ([overlay->_panels count] > 0)
     {
-      [overlay->_panel setBackgroundColor: overlay->_panelBackground];
+      GnomeThemeDialogOverlayRemovePanel (overlay, [overlay->_panels lastObject]);
     }
-  DESTROY (overlay->_panelBackground);
-  DESTROY (overlay->_panel);
+  overlay->_panel = nil;
 }
 
-/* The dialog is over: its panel's background back, the dim gone. */
+/* The dialogs are over: their panels' backgrounds back, the dim gone. */
 static void
 GnomeThemeDialogOverlayRemove (GnomeThemeDialogOverlay *overlay)
 {
@@ -441,6 +487,27 @@ GnomeThemeDialogOverlayRemove (GnomeThemeDialogOverlay *overlay)
   GnomeThemeDialogPanelGiveBack (overlay);
   [overlay removeFromSuperview];
   [frameView setNeedsDisplay: YES];
+}
+
+/* One dialog's panel is gone, by DidEnd or closing: the dim goes with
+   the last of them, and stays under the others. A panel the overlay
+   never had changes nothing. */
+static void
+GnomeThemeDialogOverlayPanelEnded (GnomeThemeDialogOverlay *overlay, NSWindow *panel)
+{
+  if (GnomeThemeDialogOverlayRemovePanel (overlay, panel) == NO)
+    {
+      return;
+    }
+  if ([overlay->_panels count] == 0)
+    {
+      GnomeThemeDialogOverlayRemove (overlay);
+    }
+  else
+    {
+      /* The shadow moves to the newest remaining panel. */
+      [overlay setNeedsDisplay: YES];
+    }
 }
 
 static GnomeThemeDialogOverlay *
@@ -487,21 +554,20 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
     {
       panel = nil;
     }
+  /* A second dialog over the same window joins the first: the dim is
+     theirs together, and the first keeps its corners. */
   overlay = GnomeThemeDialogOverlayOf (parent);
-  if (overlay != nil)
+  if (overlay == nil)
     {
-      if (overlay->_panel != panel)
-	{
-	  GnomeThemeDialogPanelGiveBack (overlay);
-	  overlay->_panel = RETAIN (panel);
-	}
-    }
-  else
-    {
-      overlay = [[GnomeThemeDialogOverlay alloc] initWithParent: parent
-							  panel: panel];
+      overlay = [[GnomeThemeDialogOverlay alloc] initWithParent: parent];
       [frameView addSubview: overlay positioned: NSWindowAbove relativeTo: nil];
       RELEASE (overlay);
+    }
+  if (GnomeThemeDialogOverlayAddPanel (overlay, panel) == NO
+      && panel != nil)
+    {
+      /* Shown again while up: it is the newest once more. */
+      overlay->_panel = panel;
     }
   [overlay setNeedsDisplay: YES];
   [parent displayIfNeeded];
@@ -511,6 +577,7 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
 - (void) trellisDialogDidEnd: (NSNotification *)notification
 {
   NSWindow *parent = [notification object];
+  NSWindow *panel;
   GnomeThemeDialogOverlay *overlay;
 
   if ([parent isKindOfClass: [NSWindow class]] == NO)
@@ -518,8 +585,22 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
       return;
     }
   overlay = GnomeThemeDialogOverlayOf (parent);
-  if (overlay != nil)
+  if (overlay == nil)
     {
+      return;
+    }
+  panel = [[notification userInfo] isKindOfClass: [NSDictionary class]]
+    ? [[notification userInfo] objectForKey: GnomeThemeTrellisDialogPanelKey]
+    : nil;
+  if ([panel isKindOfClass: [NSWindow class]])
+    {
+      /* Only that dialog's part: an earlier dialog ending, or a second
+	 DidEnd, leaves the dim under the others. */
+      GnomeThemeDialogOverlayPanelEnded (overlay, panel);
+    }
+  else
+    {
+      /* No panel named: the old way, all of it goes. */
       GnomeThemeDialogOverlayRemove (overlay);
     }
 }
@@ -542,10 +623,17 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
     {
       GnomeThemeDialogOverlay *overlay = GnomeThemeDialogOverlayOf (window);
 
-      if (overlay != nil
-	  && (window == closing || overlay->_panel == closing))
+      if (overlay == nil)
+	{
+	  continue;
+	}
+      if (window == closing)
 	{
 	  GnomeThemeDialogOverlayRemove (overlay);
+	}
+      else
+	{
+	  GnomeThemeDialogOverlayPanelEnded (overlay, closing);
 	}
     }
 }
