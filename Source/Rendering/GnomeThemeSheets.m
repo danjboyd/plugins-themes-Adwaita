@@ -45,6 +45,7 @@
 
 #import <AppKit/AppKit.h>
 #import <GNUstepGUI/GSTheme.h>
+#import <objc/runtime.h>
 #import "../GnomeTheme.h"
 #import "../Settings/GnomeThemeSettings.h"
 
@@ -708,6 +709,32 @@ GnomeThemeSheetOverlayOf (NSWindow *parent)
 }
 @end
 
+/* The views under `view` that wait to be drawn, their dirty rects in the
+   frame view's coordinates. The overlay itself is left out. */
+static void
+GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
+			    Ivar invalidIvar, NSRect *dirty)
+{
+  NSEnumerator *e = [[view subviews] objectEnumerator];
+  NSView *subview;
+
+  while ((subview = [e nextObject]) != nil)
+    {
+      NSRect invalid;
+
+      if (subview == overlay || [subview needsDisplay] == NO || [subview isHiddenOrHasHiddenAncestor])
+	{
+	  continue;
+	}
+      invalid = *(NSRect *)((char *)subview + ivar_getOffset (invalidIvar));
+      if (NSIsEmptyRect (invalid) == NO)
+	{
+	  *dirty = NSUnionRect (*dirty, [frameView convertRect: invalid fromView: subview]);
+	}
+      GnomeThemeDialogDimCollect (subview, frameView, overlay, invalidIvar, dirty);
+    }
+}
+
 @implementation GnomeTheme (Sheets)
 
 /* Each step of an attached sheet's slide (libs-gui calls it before the
@@ -726,6 +753,67 @@ GnomeThemeSheetOverlayOf (NSWindow *parent)
   overlay->_shown = MAX (0, MIN (1, fraction));
   [overlay setNeedsDisplay: YES];
   [parent displayIfNeeded];
+}
+
+/* libs-gui sends a view's dirty rect only up to its first opaque
+   ancestor: an opaque view under a dialog's dim, or the toolbar in its
+   own row, would repaint without the dim over it. For a window with a
+   dialog's dim (and only then), those rects go to the frame view first,
+   so the pass repaints the frame view, what is under the dim and then
+   the dim, once, in them. The frame view is opaque, so the dim never
+   goes over pixels already dimmed. */
+- (void) _overrideNSWindowMethod_displayIfNeeded
+{
+  typedef void (*DisplayIfNeededIMP)(id, SEL);
+  /* Set for the whole pass: a view that asks its window to display while
+     being drawn gets the plain pass, so nothing is gathered mid-draw. */
+  static BOOL active = NO;
+  static Ivar invalidIvar = NULL;
+  DisplayIfNeededIMP originalIMP
+    = (DisplayIfNeededIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
+  NSWindow *window = (NSWindow *)self;
+
+  if (originalIMP == NULL)
+    {
+      return;
+    }
+  if (active || [window viewsNeedDisplay] == NO)
+    {
+      originalIMP (self, _cmd);
+      return;
+    }
+  active = YES;
+  {
+    NSView *frameView = [[window contentView] superview];
+    GnomeThemeDialogOverlay *overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
+
+    if (invalidIvar == NULL)
+      {
+	invalidIvar = class_getInstanceVariable ([NSView class], "_invalidRect");
+      }
+    if (overlay != nil && invalidIvar != NULL)
+      {
+	NSRect dirty = NSZeroRect;
+
+	GnomeThemeDialogDimCollect (frameView, frameView, overlay, invalidIvar, &dirty);
+	dirty = NSIntersectionRect (dirty, [frameView bounds]);
+	if (NSIsEmptyRect (dirty) == NO)
+	  {
+	    [frameView setNeedsDisplayInRect: dirty];
+	  }
+      }
+  }
+  NS_DURING
+    {
+      originalIMP (self, _cmd);
+    }
+  NS_HANDLER
+    {
+      active = NO;
+      [localException raise];
+    }
+  NS_ENDHANDLER
+  active = NO;
 }
 @end
 
