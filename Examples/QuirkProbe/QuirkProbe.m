@@ -1215,6 +1215,26 @@ DlgOwnSheetOverlays (NSWindow *parent)
   return count;
 }
 
+/* The panel the dim's shadow and corners follow (the overlay's _panel),
+   or nil without an overlay. */
+static NSWindow *
+DlgOwnTarget (NSWindow *parent)
+{
+  Class overlayClass = NSClassFromString (@"GnomeThemeDialogOverlay");
+  Ivar ivar = (overlayClass != Nil) ? class_getInstanceVariable (overlayClass, "_panel") : NULL;
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+
+  while (ivar != NULL && (view = [e nextObject]) != nil)
+    {
+      if ([view isKindOfClass: overlayClass])
+        {
+          return object_getIvar (view, ivar);
+        }
+    }
+  return nil;
+}
+
 static void
 DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
 {
@@ -1400,6 +1420,46 @@ DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
   DlgOwnPost (didEnd, parent, a);
   DLGOWN_REPORT (@"dialog-owner-sheet-separate");
   [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Shown again: A, B, C, then A once more. A is the newest, and stays
+     so when B ends; each panel gets back the very colour it had (not a
+     copy, and not the dimmed one taken while it was up). Synthetic: a
+     real TRDialog can't post a second WillShow for a panel that is up
+     (-beginForWindow: returns while it is shown), but anything posting
+     the names can. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 20 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 140 colour: green];
+  c = [self dlgOwnPanelOver: parent at: 260 colour: blue];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DlgOwnPost (willShow, parent, c);
+  DlgOwnPost (willShow, parent, a);
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == a, @"A shown again: the shadow isn't on A");
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == a, ([NSString stringWithFormat: @"B ended: the shadow moved off A (to %@)",
+    DlgOwnTarget (parent) == c ? @"C" : DlgOwnTarget (parent) == b ? @"B" : @"other"]));
+  DLGOWN_EXPECT ([b backgroundColor] == green, @"B ended: B's own colour not given back");
+  DLGOWN_EXPECT ([a backgroundColor] != red && [c backgroundColor] != blue, @"B ended: A's or C's colour given back while up");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == c, @"A ended: the shadow isn't on C");
+  DLGOWN_EXPECT ([a backgroundColor] == red, @"A ended: A's own colour not given back (dimmed one kept?)");
+  DLGOWN_EXPECT ([c backgroundColor] != blue, @"A ended: C's colour given back while up");
+  DlgOwnPost (willShow, parent, c);
+  DlgOwnPost (didEnd, parent, c);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"C ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([c backgroundColor] == blue, @"C ended: C's own colour not given back");
+  DLGOWN_EXPECT ([a backgroundColor] == red && [b backgroundColor] == green, @"C ended: A's or B's colour changed again");
+  DLGOWN_REPORT (@"dialog-owner-reshow-order");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [c orderOut: nil];
   [parent orderOut: nil];
 
 #undef DLGOWN_EXPECT
