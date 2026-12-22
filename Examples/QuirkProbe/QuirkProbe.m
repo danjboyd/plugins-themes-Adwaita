@@ -813,6 +813,12 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 - (void) checkPrimaryMenuInHeaderBar;
 @end
 
+/* The theme's settings (GnomeThemeSettings), for whether it's dark. */
+@interface NSObject (QuirkProbeDimSettings)
+- (id) settings;
+- (BOOL) prefersDarkAppearance;
+@end
+
 /* An opaque view of one colour that counts its draws (goal #2218). */
 @interface QuirkProbeDimTile : NSView
 {
@@ -1553,15 +1559,20 @@ DlgRedrawRead (NSWindow *window, NSPoint point)
   return color;
 }
 
-/* c under the light dim: 14% of (0, 0, 6/255). */
+/* c under the dim: (0, 0, 6/255) at 14%, or 50% when the theme is dark
+   (GnomeThemeSheets.m). */
 static NSColor *
 DlgRedrawDimmed (NSColor *color)
 {
   NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  id theme = [GSTheme theme];
+  id settings = [theme respondsToSelector: @selector(settings)] ? [theme settings] : nil;
+  CGFloat dim = ([settings respondsToSelector: @selector(prefersDarkAppearance)]
+                 && [settings prefersDarkAppearance]) ? 0.50 : 0.14;
 
-  return [NSColor colorWithCalibratedRed: [rgb redComponent] * 0.86
-                                   green: [rgb greenComponent] * 0.86
-                                    blue: [rgb blueComponent] * 0.86 + (6.0 / 255) * 0.14
+  return [NSColor colorWithCalibratedRed: [rgb redComponent] * (1 - dim)
+                                   green: [rgb greenComponent] * (1 - dim)
+                                    blue: [rgb blueComponent] * (1 - dim) + (6.0 / 255) * dim
                                    alpha: 1];
 }
 
