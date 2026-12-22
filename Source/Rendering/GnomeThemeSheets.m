@@ -475,10 +475,8 @@ GnomeThemeDialogOverlayRemovePanel (GnomeThemeDialogOverlay *overlay, NSWindow *
       return NO;
     }
   own = [overlay->_panelBackgrounds objectAtIndex: i];
-  if (own != [NSNull null])
-    {
-      [panel setBackgroundColor: own];
-    }
+  /* NSNull: it had none of its own (GNUstep takes nil), so none again. */
+  [panel setBackgroundColor: (own != [NSNull null]) ? own : nil];
   [overlay->_panelBackgrounds removeObjectAtIndex: i];
   [overlay->_panels removeObjectAtIndex: i];
   overlay->_panel = [overlay->_panels lastObject];
