@@ -89,6 +89,31 @@ GnomeThemeIsPopoverPanel(NSWindow *window)
     && GnomeThemeInfoFlag (@"GSThemeDrawsPopoverPanels");
 }
 
+/* libs-gui's NSPopover: a borderless GSPopoverPanel, dark grey with a white
+   and black bevel. The theme draws it as its other popovers, without an
+   arrow (the panel has no room for one). */
+static BOOL
+GnomeThemeIsSystemPopover(NSWindow *window)
+{
+  Class panel = NSClassFromString (@"GSPopoverPanel");
+
+  return panel != Nil && [window isKindOfClass: panel];
+}
+
+BOOL
+GnomeThemeWindowIsPopover(NSWindow *window)
+{
+  return window != nil && (GnomeThemeIsSystemPopover (window) || GnomeThemeIsPopoverPanel (window));
+}
+
+BOOL
+GnomeThemeWindowIsAlert(NSWindow *window)
+{
+  Class alertPanel = NSClassFromString (@"GSAlertPanel");
+
+  return alertPanel != Nil && [window isKindOfClass: alertPanel];
+}
+
 /* The arrow's height, edge, the middle of its base along that edge, and
    its base's width; NO when the popover has none. */
 static BOOL
@@ -238,7 +263,13 @@ GnomeThemeSetPopoverBodyInset(NSWindow *window, BOOL hasArrow,
   CGFloat position = 0.0, height = 0.0, width = 0.0;
   BOOL hasArrow;
 
-  if (GnomeThemeIsPopoverPanel (window) == NO)
+  if (GnomeThemeWindowIsAlert (window))
+    {
+      [GnomeThemeColor (self, @"dialogBackgroundColor", [window backgroundColor]) set];
+      NSRectFill (frame);
+      return;
+    }
+  if (GnomeThemeWindowIsPopover (window) == NO)
     {
       [super drawWindowBackground: frame view: view];
       return;
@@ -254,6 +285,11 @@ GnomeThemeSetPopoverBodyInset(NSWindow *window, BOOL hasArrow,
       NSBezierPath *path = GnomeThemePopoverPath (frame, hasArrow, edge, position,
                                                   height, width, NULL);
 
+      if (GnomeThemeIsSystemPopover (window))
+        {
+          [[NSColor clearColor] set];
+          NSRectFillUsingOperation (frame, NSCompositeClear);
+        }
       [fill set];
       [path fill];
       [border set];
@@ -287,12 +323,18 @@ GnomeThemeSetPopoverBodyInset(NSWindow *window, BOOL hasArrow,
   InitIMP originalIMP = (InitIMP)GnomeThemeOriginalMethodOfClass (_cmd, [NSPanel class]);
 
   if (style == NSBorderlessWindowMask
-    && GnomeThemeIsPopoverPanel ((NSWindow *)self)
+    && GnomeThemeWindowIsPopover ((NSWindow *)self)
     && GnomeThemeUsesHeaderBar ())
     {
       style |= NSUtilityWindowMask;
     }
   return originalIMP != NULL ? originalIMP (self, _cmd, contentRect, style, backing, flag) : self;
+}
+
+/* No bevel: the popover's outline is the window background's. */
+- (void) _overrideGSPopoverViewMethod_drawRect: (NSRect)dirtyRect
+{
+  (void)dirtyRect;
 }
 
 @end

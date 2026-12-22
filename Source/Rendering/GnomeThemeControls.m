@@ -259,6 +259,123 @@ GnomeThemeBlend(NSColor *fromColor, NSColor *toColor, CGFloat fraction)
   return (result != nil) ? result : fromColor;
 }
 
+/* The colour behind a view when it isn't the window's: the dialog colour in
+   an alert, the popover's in a popover, and the fill of the nearest box
+   that has one (a card, or a custom box with an opaque fill). nil when it
+   is the window's own colour. */
+NSColor *
+GnomeThemeSurfaceBehindView(GSTheme *theme, NSView *view)
+{
+  NSWindow *window = [view window];
+  NSView *ancestor;
+
+  for (ancestor = [view superview]; ancestor != nil; ancestor = [ancestor superview])
+    {
+      if ([ancestor isKindOfClass: [NSBox class]])
+        {
+          NSBox *box = (NSBox *)ancestor;
+
+          if ([box boxType] == NSBoxCustom)
+            {
+              NSColor *fill = [[box fillColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+              if (fill != nil && [fill alphaComponent] >= 1.0 && [box isTransparent] == NO)
+                {
+                  return fill;
+                }
+            }
+          else if (([box boxType] == NSBoxPrimary || [box boxType] == NSBoxSecondary)
+            && [box borderType] == NSLineBorder && [box titlePosition] == NSNoTitle
+            && [window contentView] != box)
+            {
+              return GnomeThemeColor (theme, @"GnomeThemeCardColor", nil);
+            }
+        }
+    }
+  if (GnomeThemeWindowIsPopover (window))
+    {
+      return GnomeThemeColor (theme, @"menuBackgroundColor", nil);
+    }
+  if (GnomeThemeWindowIsAlert (window))
+    {
+      return GnomeThemeColor (theme, @"dialogBackgroundColor", nil);
+    }
+  return nil;
+}
+
+/* The colour behind the view being drawn. */
+static NSColor *
+GnomeThemeSurface(GSTheme *theme)
+{
+  NSColor *surface = GnomeThemeSurfaceBehindView (theme, [NSView focusView]);
+
+  return (surface != nil) ? surface
+    : GnomeThemeColor (theme, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+}
+
+/* A control's colour from the palette, which has it mixed over the
+   window's colour. libadwaita's control colours are the foreground at an
+   opacity over whatever is behind the control, so on another surface it
+   is mixed again over that: a dark dialog's button was within 2 levels of
+   the dialog. The result stays opaque, as cells redraw over themselves. */
+static NSColor *
+GnomeThemeControlColor(GSTheme *theme, NSString *key, NSColor *fallback)
+{
+  NSColor *surface = GnomeThemeSurfaceBehindView (theme, [NSView focusView]);
+  NSColor *foreground = GnomeThemeColor (theme, @"GnomeThemeForegroundColor", nil);
+  NSColor *plain = GnomeThemeColor (theme, key, nil);
+  BOOL highContrast = GnomeThemeColor (theme, @"GnomeThemeOutlineColor", nil) != nil;
+  CGFloat fraction;
+
+  if (plain == nil || surface == nil || foreground == nil)
+    {
+      return (plain != nil) ? plain : fallback;
+    }
+  /* GnomeThemeAddWidgetColors()'s opacities. */
+  if ([key isEqualToString: @"GnomeThemeButtonColor"])
+    {
+      fraction = 0.10;
+    }
+  else if ([key isEqualToString: @"GnomeThemeButtonPressedColor"])
+    {
+      fraction = 0.30;
+    }
+  else if ([key isEqualToString: @"GnomeThemeButtonDisabledColor"])
+    {
+      fraction = highContrast ? 0.04 : 0.05;
+    }
+  else if ([key isEqualToString: @"GnomeThemeTroughColor"])
+    {
+      fraction = highContrast ? 0.30 : 0.15;
+    }
+  else if ([key isEqualToString: @"GnomeThemeSeparatorColor"])
+    {
+      fraction = highContrast ? 0.50 : 0.15;
+    }
+  else if ([key isEqualToString: @"GnomeThemeOutlineColor"])
+    {
+      fraction = 0.50;
+    }
+  else
+    {
+      return plain;
+    }
+  return GnomeThemeBlend (surface, foreground, fraction);
+}
+
+/* libadwaita's placeholder: the text at its dim opacity, 55%, over the
+   entry (90% in high contrast). libs-gui uses the disabled colour. */
+static NSColor *
+GnomeThemePlaceholderColor(void)
+{
+  GSTheme *theme = GnomeThemeActiveTheme ();
+  BOOL highContrast = GnomeThemeColor (theme, @"GnomeThemeOutlineColor", nil) != nil;
+
+  return GnomeThemeBlend (GnomeThemeControlColor (theme, @"GnomeThemeButtonColor", [NSColor controlColor]),
+                          GnomeThemeColor (theme, @"GnomeThemeForegroundColor", [NSColor controlTextColor]),
+                          highContrast ? 0.90 : 0.55);
+}
+
 static NSBezierPath *
 GnomeThemeRoundedPath(NSRect rect, CGFloat radius)
 {
@@ -614,9 +731,7 @@ GnomeThemeResolveEntryColors(GnomeTheme *theme,
                              NSColor **borderOut,
                              CGFloat *lineWidthOut)
 {
-  NSColor *windowFill = GnomeThemeColor (theme,
-                                         @"windowBackgroundColor",
-                                         [NSColor windowBackgroundColor]);
+  NSColor *windowFill = GnomeThemeSurface (theme);
   NSColor *textFill = GnomeThemeColor (theme,
                                        @"textBackgroundColor",
                                        [NSColor textBackgroundColor]);
@@ -632,7 +747,7 @@ GnomeThemeResolveEntryColors(GnomeTheme *theme,
                                           @"highlightColor",
                                           [NSColor highlightColor]);
   /* libadwaita's entries are its buttons' colour, half opacity disabled. */
-  NSColor *fillColor = GnomeThemeColor (theme, @"GnomeThemeButtonColor",
+  NSColor *fillColor = GnomeThemeControlColor (theme, @"GnomeThemeButtonColor",
                                                GnomeThemeBlend (controlFill, windowFill, 0.10));
   NSColor *borderColor = nil;
   CGFloat lineWidth = 0.0;
@@ -640,19 +755,16 @@ GnomeThemeResolveEntryColors(GnomeTheme *theme,
   (void)view;
   (void)textFill;
   (void)shadowColor;
-
-  if (readonlyField)
-    {
-      fillColor = GnomeThemeBlend (fillColor, windowFill, 0.14);
-    }
+  /* libadwaita's read-only entries look as its others. */
+  (void)readonlyField;
 
   /* High contrast outlines entries, as libadwaita does (the foreground at
      50%); a focused one has its accent ring instead. */
-  borderColor = GnomeThemeColor (theme, @"GnomeThemeOutlineColor", nil);
+  borderColor = GnomeThemeControlColor (theme, @"GnomeThemeOutlineColor", nil);
   lineWidth = (borderColor != nil) ? 1.0 : 0.0;
   if (enabled == NO)
     {
-      fillColor = GnomeThemeColor (theme, @"GnomeThemeButtonDisabledColor",
+      fillColor = GnomeThemeControlColor (theme, @"GnomeThemeButtonDisabledColor",
                                           GnomeThemeBlend (fillColor, windowFill, 0.42));
       if (borderColor != nil)
         {
@@ -722,7 +834,7 @@ GnomeThemeDrawEntryChrome(GnomeTheme *theme,
   if (enabled && [view isKindOfClass: [NSTextField class]]
     && [[(NSTextField *)view GSThemeStyle] isEqualToString: @"invalid"])
     {
-      NSColor *window = GnomeThemeColor (theme, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+      NSColor *window = GnomeThemeSurface (theme);
       NSColor *error = GnomeThemeColor (theme, @"GnomeThemeDestructiveTextColor", [NSColor redColor]);
 
       borderColor = focused ? GnomeThemeBlend (error, window, 0.28) : GnomeThemeBlend (error, window, 0.4);
@@ -1922,7 +2034,7 @@ GnomeThemeCenteredRect(NSRect frame, CGFloat width, CGFloat height)
 static NSColor *
 GnomeThemeTabBorderColor(GSTheme *theme, NSColor *headerFill)
 {
-  return GnomeThemeColor (theme, @"GnomeThemeSeparatorColor",
+  return GnomeThemeControlColor (theme, @"GnomeThemeSeparatorColor",
                           GnomeThemeBlend (GnomeThemeColor (theme, @"controlShadowColor",
                                                             [NSColor controlShadowColor]),
                                            headerFill, 0.43));
@@ -2041,9 +2153,7 @@ GnomeThemeButtonCellIsDestructive(NSCell *cell, NSView *view)
 static BOOL
 GnomeThemeViewIsInAlert(NSView *view)
 {
-  Class alertPanel = NSClassFromString (@"GSAlertPanel");
-
-  return alertPanel != Nil && [[view window] isKindOfClass: alertPanel];
+  return GnomeThemeWindowIsAlert ([view window]);
 }
 
 /* Drawn in the accent colour: "accent", and "accent-pill" (a filter
@@ -2264,16 +2374,16 @@ GnomeThemeDrawTabLabel(NSString *label,
   NSColor *borderBase = GnomeThemeColor (self, @"controlShadowColor", [NSColor controlShadowColor]);
   /* libadwaita's button colours: the foreground at 10% over the window,
      30% pressed, half opacity disabled. */
-  NSColor *buttonFill = GnomeThemeColor (self, @"GnomeThemeButtonColor",
+  NSColor *buttonFill = GnomeThemeControlColor (self, @"GnomeThemeButtonColor",
                                                 GnomeThemeBlend (baseFill, backgroundFill, 0.08));
-  NSColor *pressedFill = GnomeThemeColor (self, @"GnomeThemeButtonPressedColor",
+  NSColor *pressedFill = GnomeThemeControlColor (self, @"GnomeThemeButtonPressedColor",
                                                  GnomeThemeBlend (baseFill, borderBase, 0.34));
-  NSColor *disabledFill = GnomeThemeColor (self, @"GnomeThemeButtonDisabledColor",
+  NSColor *disabledFill = GnomeThemeControlColor (self, @"GnomeThemeButtonDisabledColor",
                                                   GnomeThemeBlend (baseFill, backgroundFill, 0.5));
-  NSColor *outlineColor = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
+  NSColor *outlineColor = GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil);
   NSColor *disabledOutline = (outlineColor != nil)
     ? GnomeThemeBlend (outlineColor,
-                       GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]),
+                       GnomeThemeSurface (self),
                        0.6)
     : nil;
   NSRect buttonRect = NSInsetRect (frame, 0.5, 0.5);
@@ -2357,7 +2467,7 @@ GnomeThemeDrawTabLabel(NSString *label,
     && (style == NSRecessedBezelStyle || style == NSTexturedRoundedBezelStyle
         || style == NSTexturedSquareBezelStyle))
     {
-      NSColor *window = GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+      NSColor *window = GnomeThemeSurface (self);
       NSColor *text = GnomeThemeColor (self, @"controlTextColor", [NSColor controlTextColor]);
       BOOL pressed = [cell isHighlighted] && disabled == NO;
       BOOL checked = [cell state] == NSOnState && GnomeThemeButtonCellUsesPersistentAccentSelection (cell);
@@ -2413,7 +2523,7 @@ GnomeThemeDrawTabLabel(NSString *label,
       if (GnomeThemeViewIsInAlert (view))
         {
           NSColor *text = GnomeThemeColor (self, @"GnomeThemeDestructiveTextColor", red);
-          NSColor *window = GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+          NSColor *window = GnomeThemeSurface (self);
 
           fillColor = GnomeThemeBlend (window, text, (highlighted || momentaryPressed) ? 0.3 : 0.15);
         }
@@ -2427,8 +2537,7 @@ GnomeThemeDrawTabLabel(NSString *label,
       /* libadwaita's disabled .suggested-action: the whole button at half
          opacity, so the blue over the window. */
       fillColor = GnomeThemeBlend (accentFill,
-                                   GnomeThemeColor (self, @"windowBackgroundColor",
-                                                    [NSColor windowBackgroundColor]),
+                                   GnomeThemeSurface (self),
                                    0.5);
     }
   else if (disabled)
@@ -2612,7 +2721,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
   NSColor *baseFill = GnomeThemeColor (self, @"GnomeThemeCardColor", [NSColor controlBackgroundColor]);
   NSColor *segmentFill = GnomeThemeColor (self, @"controlColor", [NSColor controlColor]);
   NSColor *borderColor = GnomeThemeColor (self, @"controlShadowColor", [NSColor controlShadowColor]);
-  NSColor *windowFill = GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+  NSColor *windowFill = GnomeThemeSurface (self);
   NSColor *textColor = GnomeThemeColor (self, @"controlTextColor", [NSColor controlTextColor]);
   NSRect drawRect = NSInsetRect (cellFrame, 0.5, 0.5);
   CGFloat interiorOverlap = 1.0;
@@ -2625,19 +2734,19 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
 
   /* Linked buttons have no outline or separators in libadwaita; high
      contrast outlines them and separates them with the foreground at 50%. */
-  borderColor = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
+  borderColor = GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil);
   /* libadwaita's linked buttons: a button's colour, and when checked the
      foreground at 30% over the window, so the selected segment stands out
      darker in the light palette and lighter in the dark one
      (plugins-themes-Adwaita#7). */
   if (selected)
     {
-      segmentFill = GnomeThemeColor (self, @"GnomeThemeButtonPressedColor",
+      segmentFill = GnomeThemeControlColor (self, @"GnomeThemeButtonPressedColor",
                                             GnomeThemeBlend (windowFill, textColor, 0.30));
     }
   else
     {
-      segmentFill = GnomeThemeColor (self, @"GnomeThemeButtonColor",
+      segmentFill = GnomeThemeControlColor (self, @"GnomeThemeButtonColor",
                                             GnomeThemeBlend (segmentFill, baseFill, 0.4));
     }
 
@@ -2793,8 +2902,9 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
                 borderType: (NSBorderType)borderType
                     inView: (NSBox *)box
 {
-  NSColor *separator = GnomeThemeColor (self, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
-  NSColor *window = [[box window] backgroundColor];
+  NSColor *separator = GnomeThemeControlColor (self, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
+  NSColor *surface = GnomeThemeSurfaceBehindView (self, box);
+  NSColor *window = (surface != nil) ? surface : [[box window] backgroundColor];
   NSRect borderRect = [box borderRect];
   NSTitlePosition titlePosition = [box titlePosition];
   BOOL thin = (MIN (NSWidth (borderRect), NSHeight (borderRect)) <= 4.0);
@@ -2851,7 +2961,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
   if (borderType == NSLineBorder && titlePosition == NSNoTitle)
     {
       NSColor *card = GnomeThemeColor (self, @"GnomeThemeCardColor", [NSColor controlBackgroundColor]);
-      NSColor *outline = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
+      NSColor *outline = GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil);
       NSColor *shade = [NSColor colorWithCalibratedRed: 0.0 green: 0.0 blue: 6.0 / 255.0 alpha: 0.07];
 
       GnomeThemeFillAndStrokeRoundedRect (NSInsetRect (borderRect, 0.5, 0.5), 12.0, card,
@@ -2893,7 +3003,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
 
   if ([progress style] == NSProgressIndicatorSpinningStyle)
     {
-      NSColor *window = GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
+      NSColor *window = GnomeThemeSurface (self);
       NSColor *foreground = GnomeThemeColor (self, @"GnomeThemeForegroundColor", [NSColor controlTextColor]);
       CGFloat side = floor (MIN (NSWidth (bounds), NSHeight (bounds)));
       CGFloat thickness = MAX (2.0, floor (side / 8.0));
@@ -2966,7 +3076,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
                                 frame: (NSRect)frame
                                  view: (NSView *)view
 {
-  NSColor *border = GnomeThemeColor (self, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
+  NSColor *border = GnomeThemeControlColor (self, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
 
   if (frameStyle == NSImageFrameNone || frameStyle == NSImageFrameButton)
     {
@@ -2979,7 +3089,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
 - (NSRect) drawProgressIndicatorBezel: (NSRect)bounds withClip: (NSRect)rect
 {
   /* libadwaita's trough: the foreground at 15% over the window. */
-  NSColor *trackFill = GnomeThemeColor (self, @"GnomeThemeTroughColor",
+  NSColor *trackFill = GnomeThemeControlColor (self, @"GnomeThemeTroughColor",
                                                GnomeThemeBlend ([NSColor controlColor],
                                                                 [NSColor controlBackgroundColor],
                                                                 0.28));
@@ -2991,7 +3101,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
   GnomeThemeFillAndStrokeRoundedRect (NSInsetRect (drawRect, 0.5, 0.5),
                                       radius,
                                       trackFill,
-                                      GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil),
+                                      GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil),
                                       1.0);
   return drawRect;
 }
@@ -3039,7 +3149,7 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
   CGFloat fraction = 0.0;
   NSRect trackRect = rect;
   NSRect fillRect = NSZeroRect;
-  NSColor *trackFill = GnomeThemeColor (self, @"GnomeThemeTroughColor",
+  NSColor *trackFill = GnomeThemeControlColor (self, @"GnomeThemeTroughColor",
                                                GnomeThemeBlend ([NSColor controlColor],
                                                                 [NSColor controlBackgroundColor],
                                                                 0.3));
@@ -3086,12 +3196,12 @@ static BOOL GnomeThemeSegmentBeingDrawnFollowsUnselected = NO;
     }
 
   /* High contrast outlines the trough (the foreground at 50%). */
-  if (GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil) != nil)
+  if (GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil) != nil)
     {
       GnomeThemeFillAndStrokeRoundedRect (NSInsetRect (trackRect, 0.5, 0.5),
                                           thickness / 2.0 - 0.5,
                                           trackFill,
-                                          GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil),
+                                          GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil),
                                           1.0);
     }
   else
@@ -3378,14 +3488,14 @@ GnomeThemeStepperPath(NSRect frame)
   BOOL highContrast = [[self settings] highContrastEnabled];
   CGFloat opacity = enabled ? 1.0 : (highContrast ? 0.4 : 0.5);
   NSColor *text = GnomeThemeColor (self, @"controlTextColor", [NSColor controlTextColor]);
-  NSColor *background = GnomeThemeColor (self, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
-  NSColor *view = GnomeThemeColor (self, @"GnomeThemeCardColor", [NSColor controlBackgroundColor]);
+  NSColor *background = GnomeThemeSurface (self);
+  NSColor *view = GnomeThemeColor (self, @"controlBackgroundColor", [NSColor controlBackgroundColor]);
   NSColor *accent = GnomeThemeColor (self, @"selectedControlColor", [NSColor selectedControlColor]);
   /* In RGB: a palette colour may ignore -colorWithAlphaComponent:. */
   NSColor *trackColor = [(on ? accent : GnomeThemeBlend (background, text, highContrast ? 0.30 : 0.15))
                           colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   /* libadwaita's knob: white when on; when off, white with a fifth of the
-     card colour (white in the light palette, #d2d2d2 in the dark). */
+     view colour (white in the light palette, #d2d2d2 in the dark). */
   NSColor *knobColor = [(on ? [NSColor whiteColor] : GnomeThemeBlend ([NSColor whiteColor], view, 0.2))
                           colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   NSView *focusView = [NSView focusView];
@@ -3461,10 +3571,9 @@ GnomeThemeStepperPath(NSRect frame)
 
 - (void) drawStepperBorder: (NSRect)frame
 {
-  NSRect drawRect = NSInsetRect (frame, 0.5, 0.5);
   /* A spin button's buttons: an entry's colour, with libadwaita's
      separators between them. */
-  NSColor *baseFill = GnomeThemeColor (self, @"GnomeThemeButtonColor",
+  NSColor *baseFill = GnomeThemeControlColor (self, @"GnomeThemeButtonColor",
                                               GnomeThemeBlend (GnomeThemeColor (self,
                                                                                 @"controlColor",
                                                                                 [NSColor controlColor]),
@@ -3473,8 +3582,8 @@ GnomeThemeStepperPath(NSRect frame)
                                                                                 [NSColor windowBackgroundColor]),
                                                                0.10));
   /* No outline, as libadwaita's; high contrast's 50% one. */
-  NSColor *strokeColor = GnomeThemeColor (self, @"GnomeThemeOutlineColor", nil);
-  NSColor *separatorColor = GnomeThemeColor (self, @"GnomeThemeSeparatorColor",
+  NSColor *strokeColor = GnomeThemeControlColor (self, @"GnomeThemeOutlineColor", nil);
+  NSColor *separatorColor = GnomeThemeControlColor (self, @"GnomeThemeSeparatorColor",
                                                     GnomeThemeBlend (GnomeThemeColor (self,
                                                                                       @"controlShadowColor",
                                                                                       [NSColor controlShadowColor]),
@@ -3482,6 +3591,13 @@ GnomeThemeStepperPath(NSRect frame)
                                                                      0.8));
   NSBezierPath *path = GnomeThemeStepperPath (frame);
 
+  /* libadwaita's lines are the foreground at 10% over the button; high
+     contrast keeps the outline's 50%. */
+  if (strokeColor == nil)
+    {
+      separatorColor = GnomeThemeBlend (baseFill, GnomeThemeColor (self, @"GnomeThemeForegroundColor",
+                                                                   [NSColor controlTextColor]), 0.10);
+    }
   [baseFill set];
   [path fill];
   if (strokeColor != nil)
@@ -3496,15 +3612,18 @@ GnomeThemeStepperPath(NSRect frame)
     {
       CGFloat separatorY = NSMinY (frame) + floor (frame.size.height / 2.0) + 0.5;
 
-      [NSBezierPath strokeLineFromPoint: NSMakePoint (NSMinX (drawRect) + 3.0, separatorY)
-                                toPoint: NSMakePoint (NSMaxX (drawRect) - 3.0, separatorY)];
+      [NSBezierPath strokeLineFromPoint: NSMakePoint (NSMinX (frame) + 0.5, separatorY)
+                                toPoint: NSMakePoint (NSMaxX (frame) - 0.5, separatorY)];
     }
   else
     {
-      CGFloat separatorX = NSMinX (drawRect) + floor (drawRect.size.width / 2.0);
+      /* Each button has a line at its left, the spin button's full height:
+         one beside the field, one between the buttons. The shape is half
+         a pixel in from the frame. */
+      CGFloat middleX = NSMinX (frame) + floor (frame.size.width / 2.0);
 
-      [NSBezierPath strokeLineFromPoint: NSMakePoint (separatorX, NSMinY (drawRect) + 6.0)
-                                toPoint: NSMakePoint (separatorX, NSMaxY (drawRect) - 6.0)];
+      NSRectFill (NSMakeRect (NSMinX (frame), NSMinY (frame) + 0.5, 1.0, NSHeight (frame) - 1.0));
+      NSRectFill (NSMakeRect (middleX, NSMinY (frame) + 0.5, 1.0, NSHeight (frame) - 1.0));
     }
 }
 
@@ -3512,7 +3631,7 @@ GnomeThemeStepperPath(NSRect frame)
 static void
 GnomeThemeFillStepperHalf(NSRect frame, NSRect half)
 {
-  NSColor *fillColor = GnomeThemeColor (GnomeThemeActiveTheme (), @"GnomeThemeButtonPressedColor",
+  NSColor *fillColor = GnomeThemeControlColor (GnomeThemeActiveTheme (), @"GnomeThemeButtonPressedColor",
                                                GnomeThemeBlend ([NSColor controlColor],
                                                                 [NSColor controlBackgroundColor],
                                                                 0.34));
@@ -3568,7 +3687,7 @@ GnomeThemeFillStepperHalf(NSRect frame, NSRect half)
 
 - (void) drawStepperHighlightUpButton: (NSRect)aRect
 {
-  NSColor *fillColor = GnomeThemeColor (self, @"GnomeThemeButtonPressedColor",
+  NSColor *fillColor = GnomeThemeControlColor (self, @"GnomeThemeButtonPressedColor",
                                                GnomeThemeBlend ([NSColor controlColor],
                                                                 [NSColor controlBackgroundColor],
                                                                 0.34));
@@ -3589,7 +3708,7 @@ GnomeThemeFillStepperHalf(NSRect frame, NSRect half)
 
 - (void) drawStepperHighlightDownButton: (NSRect)aRect
 {
-  NSColor *fillColor = GnomeThemeColor (self, @"GnomeThemeButtonPressedColor",
+  NSColor *fillColor = GnomeThemeControlColor (self, @"GnomeThemeButtonPressedColor",
                                                GnomeThemeBlend ([NSColor controlColor],
                                                                 [NSColor controlBackgroundColor],
                                                                 0.34));
@@ -3887,7 +4006,7 @@ GnomeThemeFillPill(NSRect rect, NSColor *color)
   /* High contrast (the theme's outline colour is set only there): the
      trough at 30% with the outline round its empty part, as libadwaita's
      base-hc.css. */
-  NSColor *outline = GnomeThemeColor (theme, @"GnomeThemeOutlineColor", nil);
+  NSColor *outline = GnomeThemeControlColor (theme, @"GnomeThemeOutlineColor", nil);
   NSColor *trough = GnomeThemeBlend (window, foreground, (outline != nil) ? 0.30 : 0.15);
   NSColor *fill = GnomeThemeLevelFillColor (theme, cell, value);
   NSRect bar;
@@ -4123,7 +4242,7 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
   NSColor *window = GnomeThemeColor (theme, @"windowBackgroundColor", [NSColor windowBackgroundColor]);
   NSColor *marks = GnomeThemeBlend (window, GnomeThemeColor (theme, @"GnomeThemeForegroundColor",
                                                              [NSColor controlTextColor]), 0.55);
-  NSColor *line = GnomeThemeColor (theme, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
+  NSColor *line = GnomeThemeControlColor (theme, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
   NSRect bounds = [ruler bounds];
   NSRect edge;
   NSBitmapImageRep *rep, *mask = nil;
@@ -4190,7 +4309,7 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
 {
   NSSplitView *splitView = (NSSplitView *)self;
   GnomeTheme *theme = GnomeThemeActiveTheme ();
-  NSColor *line = GnomeThemeColor (theme, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
+  NSColor *line = GnomeThemeControlColor (theme, @"GnomeThemeSeparatorColor", [NSColor gridColor]);
   BOOL vertical = [splitView isVertical];
 
   [line set];
@@ -4377,6 +4496,31 @@ GnomeThemeInkMask(NSBitmapImageRep *source, NSColor *background, NSColor *ink)
   return editor;
 }
 
+/* The placeholder in libadwaita's colour while the field isn't edited. An
+   app's own attributed placeholder keeps its colours, and a disabled
+   field's stays in the disabled colour. */
+- (NSAttributedString *) _overrideNSTextFieldCellMethod__drawAttributedString
+{
+  typedef NSAttributedString *(*DrawStringIMP)(id, SEL);
+  DrawStringIMP originalIMP
+    = (DrawStringIMP)GnomeThemeOriginalMethod (_cmd, self, [NSTextFieldCell class]);
+  NSTextFieldCell *cell = (NSTextFieldCell *)self;
+  NSAttributedString *string = (originalIMP != NULL) ? originalIMP (self, _cmd) : nil;
+  NSMutableAttributedString *placeholder;
+
+  if ([string length] == 0 || [cell isEnabled] == NO || [[cell stringValue] length] > 0
+    || [[cell placeholderString] length] == 0 || [[cell placeholderAttributedString] length] > 0
+    || ([cell isBezeled] == NO && [cell isBordered] == NO))
+    {
+      return string;
+    }
+  placeholder = AUTORELEASE ([string mutableCopy]);
+  [placeholder addAttribute: NSForegroundColorAttributeName
+                      value: GnomeThemePlaceholderColor ()
+                      range: NSMakeRange (0, [placeholder length])];
+  return placeholder;
+}
+
 /* A form cell's text area (Gorm's "Title:" fields): the Adwaita entry
    beside the title. NSFormCell draws the border and then fills the area with
    plain textBackgroundColor, which covered the entry in white. */
@@ -4449,7 +4593,7 @@ GnomeThemeDrawEditingPlaceholder(NSTextFieldCell *cell, NSRect titleRect, NSView
         }
       attributes = [NSDictionary dictionaryWithObjectsAndKeys:
                       (font != nil) ? font : [NSFont userFontOfSize: 0], NSFontAttributeName,
-                      [NSColor disabledControlTextColor], NSForegroundColorAttributeName,
+                      GnomeThemePlaceholderColor (), NSForegroundColorAttributeName,
                       nil];
       placeholder = AUTORELEASE ([[NSAttributedString alloc] initWithString: string
                                                                  attributes: attributes]);
@@ -6368,15 +6512,14 @@ GnomeThemeIsDropDownComboBox(id view)
     NSColor *markColor = nil;
     NSBezierPath *path = nil;
     BOOL checked = (state == NSOnState || state == NSMixedState);
-    NSColor *windowColor = [NSColor windowBackgroundColor];
-    NSColor *card = GnomeThemeColor (theme, @"GnomeThemeCardColor", [NSColor controlBackgroundColor]);
+    NSColor *windowColor = GnomeThemeSurface (theme);
     BOOL highContrast = [[theme settings] highContrastEnabled];
-
 
     if (checked)
       {
+        /* libadwaita's checked check box and radio: the accent, with no
+           outline. */
         fillColor = [NSColor selectedControlColor];
-        borderColor = GnomeThemeBlend (fillColor, [NSColor controlShadowColor], 0.25);
         markColor = [NSColor selectedControlTextColor];
       }
     else
@@ -6386,8 +6529,8 @@ GnomeThemeIsDropDownComboBox(id view)
            The text background and the border colour were the window's own
            in the dark palette, so the indicator didn't show (#57). */
         fillColor = nil;
-        borderColor = GnomeThemeColor (theme, @"GnomeThemeOutlineColor",
-                                              GnomeThemeColor (theme, @"GnomeThemeTroughColor",
+        borderColor = GnomeThemeControlColor (theme, @"GnomeThemeOutlineColor",
+                                              GnomeThemeControlColor (theme, @"GnomeThemeTroughColor",
                                                                       [NSColor controlShadowColor]));
         markColor = [NSColor controlTextColor];
       }
@@ -6395,18 +6538,17 @@ GnomeThemeIsDropDownComboBox(id view)
     if (highlighted && enabled)
       {
         fillColor = checked
-          ? GnomeThemeBlend (fillColor, [NSColor controlShadowColor], 0.14)
-          : GnomeThemeColor (theme, @"GnomeThemeButtonColor", nil);
+          ? GnomeThemeBlend (fillColor, [NSColor blackColor], 0.20)
+          : GnomeThemeControlColor (theme, @"GnomeThemeButtonColor", nil);
       }
     if (enabled == NO)
       {
-        fillColor = (fillColor != nil)
-          ? GnomeThemeBlend (fillColor, card, 0.35)
-          : nil;
-        borderColor = checked
-          ? GnomeThemeBlend (borderColor, card, 0.35)
-          : GnomeThemeBlend (borderColor, windowColor, highContrast ? 0.6 : 0.5);
-        markColor = [NSColor disabledControlTextColor];
+        /* libadwaita's disabled opacity: 50%, 40% in high contrast. */
+        CGFloat fade = highContrast ? 0.6 : 0.5;
+
+        fillColor = (fillColor != nil) ? GnomeThemeBlend (fillColor, windowColor, fade) : nil;
+        borderColor = (borderColor != nil) ? GnomeThemeBlend (borderColor, windowColor, fade) : nil;
+        markColor = GnomeThemeBlend (markColor, windowColor, fade);
       }
 
     if (GnomeThemeViewShowsFocusRing (controlView) && enabled)
@@ -6423,17 +6565,14 @@ GnomeThemeIsDropDownComboBox(id view)
       {
         if (radio)
           {
-            path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect (indicatorRect, 0.5, 0.5)];
+            path = [NSBezierPath bezierPathWithOvalInRect: indicatorRect];
           }
         else
           {
-            path = GnomeThemeRoundedPath (NSInsetRect (indicatorRect, 0.5, 0.5), 5.0);
+            path = GnomeThemeRoundedPath (indicatorRect, indicatorSize * 0.3);
           }
         [fillColor set];
         [path fill];
-        [borderColor set];
-        [path setLineWidth: 1.0];
-        [path stroke];
       }
     else
       {
@@ -6460,7 +6599,7 @@ GnomeThemeIsDropDownComboBox(id view)
       {
         if (radio)
           {
-            NSRect dotRect = NSInsetRect (indicatorRect, indicatorSize * 0.28, indicatorSize * 0.28);
+            NSRect dotRect = NSInsetRect (indicatorRect, indicatorSize * 0.3, indicatorSize * 0.3);
             NSBezierPath *dotPath = [NSBezierPath bezierPathWithOvalInRect: dotRect];
 
             [markColor set];
@@ -6469,31 +6608,30 @@ GnomeThemeIsDropDownComboBox(id view)
         else
           {
             NSBezierPath *checkPath = [NSBezierPath bezierPath];
-            CGFloat left = NSMinX (indicatorRect) + indicatorSize * 0.22;
-            CGFloat midX = NSMinX (indicatorRect) + indicatorSize * 0.45;
-            CGFloat right = NSMaxX (indicatorRect) - indicatorSize * 0.2;
-            CGFloat top = NSMinY (indicatorRect) + indicatorSize * 0.28;
-            CGFloat midY = NSMidY (indicatorRect) + indicatorSize * 0.08;
-            CGFloat bottom = NSMaxY (indicatorRect) - indicatorSize * 0.24;
+            /* The lines of libadwaita's check-symbolic.svg, 14px in a
+               20px box: 2.5px wide, round ends, a sharp corner. */
+            CGFloat x = NSMinX (indicatorRect);
+            CGFloat y = NSMinY (indicatorRect);
 
-            [checkPath moveToPoint: NSMakePoint (left, midY)];
-            [checkPath lineToPoint: NSMakePoint (midX, bottom)];
-            [checkPath lineToPoint: NSMakePoint (right, top)];
-            [checkPath setLineWidth: 2.1];
+            [checkPath moveToPoint: NSMakePoint (x + indicatorSize * 0.247, y + indicatorSize * 0.514)];
+            [checkPath lineToPoint: NSMakePoint (x + indicatorSize * 0.437, y + indicatorSize * 0.706)];
+            [checkPath lineToPoint: NSMakePoint (x + indicatorSize * 0.765, y + indicatorSize * 0.341)];
+            [checkPath setLineWidth: indicatorSize * 0.125];
             [checkPath setLineCapStyle: NSRoundLineCapStyle];
-            [checkPath setLineJoinStyle: NSRoundLineJoinStyle];
+            [checkPath setLineJoinStyle: NSMiterLineJoinStyle];
             [markColor set];
             [checkPath stroke];
           }
       }
     else if (state == NSMixedState)
       {
-        NSRect dashRect = NSMakeRect (NSMinX (indicatorRect) + indicatorSize * 0.22,
-                                      NSMidY (indicatorRect) - 1.5,
-                                      indicatorSize * 0.56,
-                                      3.0);
+        /* dash-symbolic.svg: 12x4 in the 20px box, fully round. */
+        NSRect dashRect = NSMakeRect (NSMinX (indicatorRect) + indicatorSize * 0.2,
+                                      NSMidY (indicatorRect) - indicatorSize * 0.1,
+                                      indicatorSize * 0.6,
+                                      indicatorSize * 0.2);
 
-        GnomeThemeFillAndStrokeRoundedRect (dashRect, 1.5, markColor, nil, 0.0);
+        GnomeThemeFillAndStrokeRoundedRect (dashRect, indicatorSize * 0.1, markColor, nil, 0.0);
       }
 
     GnomeThemeDrawIndicatorLabel ((NSButtonCell *)self, titleRect, controlView, enabled);

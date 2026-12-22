@@ -63,8 +63,10 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"controlLightHighlightColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#c7c7c7") forKey: @"controlShadowColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#8c8c8c") forKey: @"controlDarkShadowColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"controlTextColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#7a7a7a") forKey: @"disabledControlTextColor"];
+  /* libadwaita's window_fg_color, rgba(0, 0, 6, 0.8), as it shows over the
+     window; disabled text is that at half opacity. */
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"controlTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#969698") forKey: @"disabledControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedControlColor"];
   /* accent_fg_color: text on an accent fill, white for every accent.
      Trellis reads it for --tr-accent-text (CSS AccentColorText). */
@@ -75,7 +77,7 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#e6edf7") forKey: @"secondarySelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#eceff3") forKey: @"selectedInactiveColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"textBackgroundColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"textColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"textColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3584e4") forKey: @"selectedMenuItemColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedMenuItemTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"menuBackgroundColor"];
@@ -90,10 +92,10 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#d6d6d6") forKey: @"menuBorderColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#c7c7c7") forKey: @"scrollBarColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#e8e8e8") forKey: @"headerColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"headerTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"headerTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#d6d6d6") forKey: @"gridColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#dfe6ef") forKey: @"highlightedTableRowBackgroundColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"highlightedTableRowTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"highlightedTableRowTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"rowBackgroundColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#f6f6f6") forKey: @"alternateRowBackgroundColor"];
   /* libadwaita's warning_bg_color and error_bg_color (yellow_5, red_3). */
@@ -108,14 +110,14 @@ GnomeThemePopulateLightPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"windowFrameTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#4a4a4a") forKey: @"windowFrameColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#99c1f1") forKey: @"selectedTextBackgroundColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"selectedTextColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"labelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"selectedTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#323236") forKey: @"labelColor"];
   /* libadwaita's dimmed labels: the text colour at 55% over the window
      background; the next steps down at 40% and 25%. Unset, libs-gui gives
      them black (#51). */
-  [colors setColor: GnomeThemeColorFromHex (@"#828282") forKey: @"secondaryLabelColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#a2a2a2") forKey: @"tertiaryLabelColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#c3c3c3") forKey: @"quaternaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#8c8c8f") forKey: @"secondaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#aaaaac") forKey: @"tertiaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#c8c8ca") forKey: @"quaternaryLabelColor"];
   /* libadwaita's tool tips are 80% black over whatever is behind them; our
      tool tip windows are opaque, so this is that over the window
      background. */
@@ -134,16 +136,17 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
      an app fills with controlBackgroundColor matches the lists beside it,
      as in the light palette (#94). */
   [colors setColor: GnomeThemeColorFromHex (@"#1d1d20") forKey: @"controlBackgroundColor"];
-  /* libadwaita's card colour (opaque): menus, pop-overs and the theme's
-     own button, segment and switch shading. */
-  [colors setColor: GnomeThemeColorFromHex (@"#303030") forKey: @"GnomeThemeCardColor"];
+  /* libadwaita's card colour, white at 8% over the window; menus and
+     pop-overs have their own (popoverBackgroundColor). */
+  [colors setColor: GnomeThemeColorFromHex (@"#36363a") forKey: @"popoverBackgroundColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#343437") forKey: @"GnomeThemeCardColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3a3a3a") forKey: @"controlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#484848") forKey: @"controlHighlightColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#555555") forKey: @"controlLightHighlightColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#1f1f1f") forKey: @"controlShadowColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#101010") forKey: @"controlDarkShadowColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"controlTextColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#9a9a9a") forKey: @"disabledControlTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"controlTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#909092") forKey: @"disabledControlTextColor"];
   /* Fills are libadwaita's accent_bg_color with white accent_fg_color, as
      in the light palette; #78aeed (accent_color) is for accent text, links
      and focus rings (highlightColor, keyboardFocusIndicatorColor). */
@@ -153,12 +156,12 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"accentTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#4f7cb8") forKey: @"alternateSelectedControlColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"alternateSelectedControlTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"alternateSelectedControlTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3d4f66") forKey: @"secondarySelectedControlColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#36393d") forKey: @"selectedInactiveColor"];
   /* libadwaita's view_bg_color: text views and other content. */
   [colors setColor: GnomeThemeColorFromHex (@"#1d1d20") forKey: @"textBackgroundColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"textColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"textColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#4f7cb8") forKey: @"selectedMenuItemColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"selectedMenuItemTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#2b2b2b") forKey: @"menuBackgroundColor"];
@@ -171,7 +174,7 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#3d3d3d") forKey: @"menuBorderColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#525252") forKey: @"scrollBarColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#303030") forKey: @"headerColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"headerTextColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"headerTextColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#3d3d3d") forKey: @"gridColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#355278") forKey: @"highlightedTableRowBackgroundColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"highlightedTableRowTextColor"];
@@ -192,10 +195,10 @@ GnomeThemePopulateDarkPalette(NSColorList *colors)
   [colors setColor: GnomeThemeColorFromHex (@"#101010") forKey: @"windowFrameColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#78aeed") forKey: @"selectedTextBackgroundColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#0f1720") forKey: @"selectedTextColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#f5f5f5") forKey: @"labelColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#979797") forKey: @"secondaryLabelColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#787878") forKey: @"tertiaryLabelColor"];
-  [colors setColor: GnomeThemeColorFromHex (@"#585858") forKey: @"quaternaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#ffffff") forKey: @"labelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#9c9c9d") forKey: @"secondaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#7a7a7d") forKey: @"tertiaryLabelColor"];
+  [colors setColor: GnomeThemeColorFromHex (@"#59595c") forKey: @"quaternaryLabelColor"];
   [colors setColor: GnomeThemeColorFromHex (@"#070707") forKey: @"toolTipColor"];
   [colors setColor: [NSColor whiteColor] forKey: @"toolTipTextColor"];
   /* libadwaita's dark slider knob, a light grey: the knob stays visible
@@ -292,7 +295,8 @@ GnomeThemeAddWidgetColors(NSColorList *colors, NSColor *foreground, BOOL highCon
 static void
 GnomeThemeAddLookupColors(NSColorList *colors)
 {
-  NSColor *card = [colors colorWithKey: @"GnomeThemeCardColor"];
+  NSColor *popover = [colors colorWithKey: @"popoverBackgroundColor"];
+  NSColor *card = (popover != nil) ? popover : [colors colorWithKey: @"GnomeThemeCardColor"];
   NSColor *border = [colors colorWithKey: @"controlShadowColor"];
   NSColor *window = [colors colorWithKey: @"windowBackgroundColor"];
   NSColor *row = [colors colorWithKey: @"rowBackgroundColor"];
@@ -476,7 +480,7 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
          systemRedColor: libadwaita's error_color, not pure red. */
       [colors setColor: [colors colorWithKey: @"GnomeThemeDestructiveTextColor"] forKey: @"systemRedColor"];
     }
-  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : white) forKey: @"dialogBackgroundColor"];
+  [colors setColor: (dark ? GnomeThemeColorFromHex (@"#36363a") : GnomeThemeColorFromHex (@"#fafafb")) forKey: @"dialogBackgroundColor"];
   [colors setColor: sidebar forKey: @"sidebarBackgroundColor"];
   [colors setColor: [sidebar blendedColorWithFraction: 0.1 ofColor: text] forKey: @"sidebarSelectedColor"];
   /* AdwToast: a dark pill in both styles, white text. */
