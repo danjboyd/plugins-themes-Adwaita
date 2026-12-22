@@ -1172,6 +1172,240 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   fflush (stdout);
 }
 
+/* Trellis dialogs: who owns the dim (goal #2204). The theme listens for
+   TRDialogWillShowNotification and TRDialogDidEndNotification by name, so
+   plain panels stand in for TRDialog's. Two dialogs may be up on one
+   window (TRDialog.m refuses only a second -beginForWindow: on the same
+   dialog), and either may end first: the dim stays until the last one
+   ends, each panel gets its own background back when it ends, and a
+   DidEnd for a panel the theme never saw changes nothing. */
+static NSUInteger
+DlgOwnOverlays (NSWindow *parent)
+{
+  Class overlayClass = NSClassFromString (@"GnomeThemeDialogOverlay");
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+  NSUInteger count = 0;
+
+  while ((view = [e nextObject]) != nil)
+    {
+      if (overlayClass != Nil && [view isKindOfClass: overlayClass])
+        {
+          count++;
+        }
+    }
+  return count;
+}
+
+static NSUInteger
+DlgOwnSheetOverlays (NSWindow *parent)
+{
+  Class sheetClass = NSClassFromString (@"GnomeThemeSheetOverlay");
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+  NSUInteger count = 0;
+
+  while ((view = [e nextObject]) != nil)
+    {
+      if (sheetClass != Nil && [view isKindOfClass: sheetClass])
+        {
+          count++;
+        }
+    }
+  return count;
+}
+
+static void
+DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
+{
+  [[NSNotificationCenter defaultCenter]
+    postNotificationName: name
+                  object: parent
+                userInfo: [NSDictionary dictionaryWithObject: panel forKey: @"TRDialogPanel"]];
+}
+
+- (NSPanel *) dlgOwnPanelOver: (NSWindow *)parent at: (CGFloat)dx colour: (NSColor *)colour
+{
+  NSRect frame = [parent frame];
+  NSPanel *panel = [[NSPanel alloc] initWithContentRect: NSMakeRect (NSMinX (frame) + dx, NSMinY (frame) + 40, 120, 80)
+                                              styleMask: NSBorderlessWindowMask
+                                                backing: NSBackingStoreBuffered
+                                                  defer: NO];
+
+  [panel setReleasedWhenClosed: NO];
+  [panel setBackgroundColor: colour];
+  [_windows addObject: panel];
+  RELEASE (panel);
+  [panel orderFront: nil];
+  return panel;
+}
+
+- (void) checkDialogOverlayOwnership
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 0.8 green: 0.1 blue: 0.1 alpha: 1.0];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0.1 green: 0.7 blue: 0.2 alpha: 1.0];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0.1 green: 0.2 blue: 0.8 alpha: 1.0];
+  NSWindow *parent;
+  NSPanel *a, *b, *c;
+  NSMutableArray *bad;
+  NSUInteger n;
+
+#define DLGOWN_EXPECT(cond, what) do { if (!(cond)) [bad addObject: (what)]; } while (0)
+#define DLGOWN_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: @"as expected"]; \
+    else [self fail: (ident) detail: [bad componentsJoinedByString: @"; "]]; } while (0)
+
+  /* Normal: one dialog shows and ends. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  DlgOwnPost (willShow, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"after show: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"after show: A's background not taken");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"after end: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"after end: A's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-normal");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Replacement: A, then B over the same window; A ends first. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B shown: A's background given back while A is still up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"A ended, B up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended: A's background not given back");
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green] == NO, @"A ended: B's background given back while B is up");
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"both ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B ended: B's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-replacement");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Out of order: A, then B; B ends first, then A. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B ended, A up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B ended: B's background not given back");
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B ended: A's background given back while A is up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"both ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended: A's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-out-of-order");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Duplicates: A's WillShow twice, its DidEnd twice; and a DidEnd for a
+     panel never shown (C) while A is up. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  c = [self dlgOwnPanelOver: parent at: 200 colour: blue];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"A shown twice: %lu overlays", (unsigned long)n]));
+  DlgOwnPost (didEnd, parent, c);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"DidEnd for unseen C: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[c backgroundColor] isEqual: blue], @"DidEnd for unseen C: C's background changed");
+  DlgOwnPost (didEnd, parent, a);
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"A ended twice: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended twice: A's background not its own");
+  DLGOWN_REPORT (@"dialog-owner-duplicate");
+  [a orderOut: nil];
+  [c orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Parent teardown: A and B up, the parent closes. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  [parent close];
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"parent closed: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"parent closed: A's background not given back");
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"parent closed: B's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-parent-closed");
+  [a orderOut: nil];
+  [b orderOut: nil];
+
+  /* Panel closed directly while another is up: B closes, A stays. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  [b close];
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B closed, A up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B closed: B's background not given back");
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B closed: A's background given back while A is up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"A ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_REPORT (@"dialog-owner-panel-closed");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Sheets keep their own overlay: a dialog ending doesn't take the
+     sheet's dim, and a sheet ending doesn't take the dialog's. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  [[NSNotificationCenter defaultCenter] postNotificationName: NSWindowWillBeginSheetNotification object: parent];
+  DlgOwnPost (willShow, parent, a);
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 1 && DlgOwnOverlays (parent) == 1, @"sheet and dialog: not one overlay each");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 1, @"dialog ended: sheet overlay gone");
+  DLGOWN_EXPECT (DlgOwnOverlays (parent) == 0, @"dialog ended: dialog overlay left");
+  DlgOwnPost (willShow, parent, a);
+  [[NSNotificationCenter defaultCenter] postNotificationName: NSWindowDidEndSheetNotification object: parent];
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 0, @"sheet ended: sheet overlay left");
+  DLGOWN_EXPECT (DlgOwnOverlays (parent) == 1, @"sheet ended: dialog overlay gone");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_REPORT (@"dialog-owner-sheet-separate");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+#undef DLGOWN_EXPECT
+#undef DLGOWN_REPORT
+}
+
 - (void) pass: (NSString *)ident detail: (NSString *)detail
 {
   _passed++;
@@ -11339,6 +11573,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
 
 - (void) checkFirstWindows: (NSTimer *)timer
 {
+  /* -ProbeOnly dialog-ownership: Trellis dialogs' dim, who owns it. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-ownership"])
+    {
+      [self checkDialogOverlayOwnership];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
     {
@@ -11679,6 +11920,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDropDownList];
   [self checkDropDownEmpty];
   [self checkSourceList];
+  [self checkDialogOverlayOwnership];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
      delegate turns the menu bar off, and a Preferences window whose
