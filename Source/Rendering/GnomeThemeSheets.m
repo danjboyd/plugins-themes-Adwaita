@@ -762,6 +762,14 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
    so the pass repaints the frame view, what is under the dim and then
    the dim, once, in them. The frame view is opaque, so the dim never
    goes over pixels already dimmed. */
+/* Per window, held by the window itself so it goes with it (a table
+   keyed by its address outlived a closed window and could hand its state
+   to the next window made there): what its own nested pass drew plainly,
+   waiting for the outer pass to end; and whether the pass now running is
+   that repair. */
+static char GnomeThemeDimPendingKey;
+static char GnomeThemeDimRepairKey;
+
 - (void) _overrideNSWindowMethod_displayIfNeeded
 {
   typedef void (*DisplayIfNeededIMP)(id, SEL);
@@ -774,10 +782,6 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
      otherwise every window gets the plain pass. */
   static Ivar invalidIvar = NULL;
   static BOOL invalidIvarChecked = NO;
-  /* Per window: what its own nested pass drew plainly, waiting for the
-     outer pass to end; and whether the pass now running is that repair. */
-  static NSMapTable *pending = NULL;
-  static NSHashTable *repaired = NULL;
   DisplayIfNeededIMP originalIMP
     = (DisplayIfNeededIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
   NSWindow *window = (NSWindow *)self;
@@ -798,11 +802,6 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
     {
       active = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
     }
-  if (pending == NULL)
-    {
-      pending = NSCreateMapTable (NSNonOwnedPointerMapKeyCallBacks, NSObjectMapValueCallBacks, 4);
-      repaired = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
-    }
   if (invalidIvar == NULL || [window viewsNeedDisplay] == NO)
     {
       originalIMP (self, _cmd);
@@ -819,7 +818,7 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
       if (overlay != nil)
 	{
 	  NSRect dirty = NSZeroRect;
-	  NSValue *before = NSMapGet (pending, self);
+	  NSValue *before = objc_getAssociatedObject (self, &GnomeThemeDimPendingKey);
 
 	  GnomeThemeDialogDimCollect (frameView, frameView, overlay, invalidIvar, &dirty);
 	  if (before != nil)
@@ -828,7 +827,8 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
 	    }
 	  if (NSIsEmptyRect (dirty) == NO)
 	    {
-	      NSMapInsert (pending, self, [NSValue valueWithRect: dirty]);
+	      objc_setAssociatedObject (self, &GnomeThemeDimPendingKey,
+					[NSValue valueWithRect: dirty], OBJC_ASSOCIATION_RETAIN);
 	    }
 	}
       originalIMP (self, _cmd);
@@ -858,8 +858,8 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
   NS_HANDLER
     {
       NSHashRemove (active, self);
-      NSMapRemove (pending, self);
-      NSHashRemove (repaired, self);
+      objc_setAssociatedObject (self, &GnomeThemeDimPendingKey, nil, OBJC_ASSOCIATION_RETAIN);
+      objc_setAssociatedObject (self, &GnomeThemeDimRepairKey, nil, OBJC_ASSOCIATION_RETAIN);
       [localException raise];
     }
   NS_ENDHANDLER
@@ -867,21 +867,23 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
   /* What a nested pass drew plainly: marked now that the pass is over,
      and drawn, dimmed, in the window's next ordinary display. At most one
      such repair in a row: if the repair's own pass leaves more (a view
-     that nests on every draw), it's dropped, so nothing loops. */
+     that nests on every draw), it's dropped, so nothing loops. The rect
+     is autoreleased, not released after the mark, so a mark that raises
+     doesn't leave it behind. */
   {
-    NSValue *left = RETAIN (NSMapGet (pending, self));
-    BOOL wasRepair = (NSHashGet (repaired, self) != NULL);
+    NSValue *left = AUTORELEASE (RETAIN (objc_getAssociatedObject (self, &GnomeThemeDimPendingKey)));
+    BOOL wasRepair = (objc_getAssociatedObject (self, &GnomeThemeDimRepairKey) != nil);
 
-    NSMapRemove (pending, self);
-    NSHashRemove (repaired, self);
+    objc_setAssociatedObject (self, &GnomeThemeDimPendingKey, nil, OBJC_ASSOCIATION_RETAIN);
+    objc_setAssociatedObject (self, &GnomeThemeDimRepairKey, nil, OBJC_ASSOCIATION_RETAIN);
     if (left != nil && wasRepair == NO && GnomeThemeDialogOverlayOf (window) != nil)
       {
 	NSView *frameView = [[window contentView] superview];
 
 	[frameView setNeedsDisplayInRect: NSIntersectionRect ([left rectValue], [frameView bounds])];
-	NSHashInsert (repaired, self);
+	objc_setAssociatedObject (self, &GnomeThemeDimRepairKey,
+				  [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN);
       }
-    RELEASE (left);
   }
 }
 @end
