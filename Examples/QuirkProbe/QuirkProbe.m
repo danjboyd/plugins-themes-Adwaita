@@ -2290,10 +2290,11 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
 #undef DLGGUARD_REPORT
 }
 
-/* Separate from the redraw fix: a dialog's panel that moves or grows
-   after it's shown (TRDialog refits its content). Nothing tells the dim:
-   the shadow stays where the panel was, and the panel's corners keep the
-   window as it was under its old place. Reported as known. */
+/* A dialog's panel that moves or grows after it's shown (TRDialog refits
+   its content): the shadow must follow it, and its corners must show the
+   window as it is under its new place. The panel's frame changes when the
+   window server says it moved, so the run loop turns (ordinary cycles,
+   nothing dirtied) before anything is read. */
 - (void) checkDialogDimPanelMoved
 {
   NSString *willShow = @"TRDialogWillShowNotification";
@@ -2327,6 +2328,7 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
 
   /* Over the red tile now, as a refit or a move would put it. */
   [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 250, NSMinY ([parent frame]) + 140)];
+  [self dlgSameCycles: 2];
   [parent displayIfNeeded];
   edgeAfter = DlgRedrawRead (parent, oldEdge);
   if (DlgRedrawNear (edgeAfter, edgeBefore) && DlgRedrawNear (edgeAfter, plainDim) == NO)
@@ -2347,10 +2349,25 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
       [stale addObject: [NSString stringWithFormat: @"corner shows %@, the window has %@ there now",
         DlgRedrawHex (corner), DlgRedrawHex (under)]];
     }
+  /* Grown, as a refit makes it: the corners are read again, at the new
+     size. */
+  [panel setFrame: NSMakeRect (NSMinX ([panel frame]) - 20, NSMinY ([panel frame]) - 30,
+                               NSWidth ([panel frame]) + 20, NSHeight ([panel frame]) + 30)
+          display: YES];
+  [self dlgSameCycles: 2];
+  pattern = [[panel backgroundColor] patternImage];
+  if (pattern == nil || NSEqualSizes ([pattern size], [panel frame].size) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"after growing to %@ the corners are from a %@ read",
+        NSStringFromSize ([panel frame].size), pattern != nil ? NSStringFromSize ([pattern size]) : @"no"]];
+    }
   if ([stale count] > 0)
-    [self known: @"dialog-dim-panel-moved" detail: [stale componentsJoinedByString: @"; "]];
+    [self fail: @"dialog-dim-panel-moved" detail: [stale componentsJoinedByString: @"; "]];
   else
-    [self pass: @"dialog-dim-panel-moved" detail: @"shadow and corners follow the panel"];
+    [self pass: @"dialog-dim-panel-moved" detail: [NSString stringWithFormat:
+      @"shadow and corners follow the panel (old edge %@ → %@, plain dim %@; corner %@ over %@)",
+      DlgRedrawHex (edgeBefore), DlgRedrawHex (edgeAfter), DlgRedrawHex (plainDim),
+      DlgRedrawHex (corner), DlgRedrawHex (under)]];
   DlgOwnPost (didEnd, parent, panel);
   [panel orderOut: nil];
   [parent orderOut: nil];
