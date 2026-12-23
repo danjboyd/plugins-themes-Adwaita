@@ -650,6 +650,36 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
     }
 }
 
+/* The newest dialog's panel moved or changed size after it came up (a
+   Trellis dialog refitting its content, or moved), or its window did:
+   the shadow is drawn again where the panel is now, and the corners take
+   the window as it is under it there, at its new size. Both come when the
+   window server reports the change, which is when the panel's frame is
+   the new one. Older panels keep the corners they took. */
+- (void) windowFrameChanged: (NSNotification *)notification
+{
+  NSWindow *changed = [notification object];
+  NSEnumerator *e;
+  NSWindow *window;
+
+  if ([changed isKindOfClass: [NSWindow class]] == NO)
+    {
+      return;
+    }
+  e = [[NSApp windows] objectEnumerator];
+  while ((window = [e nextObject]) != nil)
+    {
+      GnomeThemeDialogOverlay *overlay = GnomeThemeDialogOverlayOf (window);
+
+      if (overlay == nil || (window != changed && overlay->_panel != changed))
+	{
+	  continue;
+	}
+      [overlay setNeedsDisplay: YES];
+      GnomeThemeDialogPanelTakeDim (overlay);
+    }
+}
+
 static GnomeThemeSheetOverlay *
 GnomeThemeSheetOverlayOf (NSWindow *parent)
 {
@@ -917,6 +947,14 @@ GnomeThemeSheetsStart (void)
   [center addObserver: observer
 	     selector: @selector(windowWillClose:)
 		 name: NSWindowWillCloseNotification
+	       object: nil];
+  [center addObserver: observer
+	     selector: @selector(windowFrameChanged:)
+		 name: NSWindowDidMoveNotification
+	       object: nil];
+  [center addObserver: observer
+	     selector: @selector(windowFrameChanged:)
+		 name: NSWindowDidResizeNotification
 	       object: nil];
 }
 
