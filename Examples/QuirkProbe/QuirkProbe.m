@@ -820,6 +820,9 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 @end
 
 /* An opaque view of one colour that counts its draws (goal #2218). */
+/* Armed by a tile (dialog-dim-lifetime): the test frame view's next marks raise. */
+static int QuirkProbeFrameMarkRaises;
+
 @interface QuirkProbeDimTile : NSView
 {
 @public
@@ -832,6 +835,7 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   QuirkProbeDimTile *_nestTile;
   NSColor *_nestFill;
   BOOL _nestAlways; /* keep _nestTile: nest on every draw */
+  BOOL _armMarkRaise; /* drawing arms one raise in the test frame view */
 }
 @end
 
@@ -857,6 +861,10 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
   QuirkProbeDimTile *nest = _nestTile;
 
   _draws++;
+  if (_armMarkRaise)
+    {
+      QuirkProbeFrameMarkRaises = 1;
+    }
   [_fill set];
   NSRectFill (dirty);
   if (nest != nil)
@@ -1972,6 +1980,208 @@ DlgRedrawNear (NSColor *a, NSColor *b)
   else [self fail: @"dialog-dim-same-window-bounded-overlap" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
     [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
   [self dlgGuardEnd: pp];
+}
+
+/* dialog-dim-lifetime (lead #7643248): a window closed while its repair
+   is outstanding must not pass that state to a window made later at the
+   same address; and the deferred repair must not leak its rect if
+   marking the frame view raises. */
+static int QuirkProbeFrameMarkCalls;
+static IMP QuirkProbeFrameMarkOriginal;
+
+static void
+QuirkProbeRaisingFrameMark (id self, SEL _cmd, NSRect rect)
+{
+  QuirkProbeFrameMarkCalls++;
+  if (QuirkProbeFrameMarkRaises > 0)
+    {
+      QuirkProbeFrameMarkRaises--;
+      [NSException raise: @"QuirkProbeFrameMarkRaise" format: @"raised by the test frame view"];
+    }
+  ((void (*)(id, SEL, NSRect))QuirkProbeFrameMarkOriginal) (self, _cmd, rect);
+}
+
+/* A window's frame view that raises from -setNeedsDisplayInRect: when
+   armed. Returns the class to restore. */
+static Class
+QuirkProbeMakeFrameMarkRaise (NSView *frameView)
+{
+  Class original = object_getClass (frameView);
+  Class sub = objc_getClass ("QuirkProbeRaisingFrameView");
+  SEL sel = @selector(setNeedsDisplayInRect:);
+
+  if (sub == Nil)
+    {
+      Method m = class_getInstanceMethod (original, sel);
+
+      sub = objc_allocateClassPair (original, "QuirkProbeRaisingFrameView", 0);
+      class_addMethod (sub, sel, (IMP)QuirkProbeRaisingFrameMark, method_getTypeEncoding (m));
+      objc_registerClassPair (sub);
+    }
+  QuirkProbeFrameMarkOriginal = class_getMethodImplementation (original, sel);
+  object_setClass (frameView, sub);
+  return original;
+}
+
+/* The same-window stale arrangement: A's first tile, drawing, repaints B's
+   tile and has B display; B's, drawing, repaints A's second tile and has A
+   display (A's own nested pass). */
+- (void) dlgLifeArrange: (QuirkProbeDimTile **)a with: (QuirkProbeDimTile *)b
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+
+  a[0]->_nestTile = b;
+  ASSIGN (a[0]->_nestFill, blue);
+  b->_nestTile = a[1];
+  ASSIGN (b->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+}
+
+- (void) checkDialogDimLifetime
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *c[2];
+  NSWindow *pa, *pb, *pc = nil;
+  NSMutableArray *bad, *seen, *spare;
+  NSColor *got;
+  uintptr_t gone;
+  NSUInteger tries, windowsBefore, windowsAfter;
+  Class valueClass;
+  BOOL wasActive = GSDebugAllocationActive (YES);
+
+  /* 1. A closes while its repair is outstanding; a later window at A's
+        address gets the same arrangement and must be repaired as usual. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  spare = [NSMutableArray array];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  {
+    CREATE_AUTORELEASE_POOL (pool);
+    pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+    [self dlgLifeArrange: a with: b[0]];
+    [pa displayIfNeeded];
+    got = [self dlgGuardColourOf: a[1]];
+    [seen addObject: [NSString stringWithFormat: @"A after its pass %@ (repair outstanding)", DlgRedrawHex (got)]];
+    gone = (uintptr_t)pa;
+    windowsBefore = GSDebugAllocationCount ([NSWindow class]);
+    [self dlgGuardEnd: pa];
+    [pa close];
+    [_windows removeObjectIdenticalTo: pa];
+    pa = nil;
+    [pool release];
+  }
+  windowsAfter = GSDebugAllocationCount ([NSWindow class]);
+  [seen addObject: [NSString stringWithFormat: @"A closed: NSWindow instances %lu → %lu",
+    (unsigned long)windowsBefore, (unsigned long)windowsAfter]];
+  for (tries = 0; tries < 12; tries++)
+    {
+      NSWindow *w = [self dlgGuardParentAt: 300 tiles: c count: 2];
+
+      if ((uintptr_t)w == gone)
+        {
+          pc = w;
+          break;
+        }
+      [spare addObject: w];
+    }
+  if (pc == nil)
+    {
+      [seen addObject: [NSString stringWithFormat: @"no window came back at A's address in %lu tries: case not reached",
+        (unsigned long)tries]];
+      [self known: @"dialog-dim-lifetime-reuse" detail: [seen componentsJoinedByString: @"; "]];
+    }
+  else
+    {
+      NSUInteger i;
+
+      [seen addObject: [NSString stringWithFormat: @"window %lu came back at A's address", (unsigned long)tries + 1]];
+      [self dlgLifeArrange: c with: b[0]];
+      [pc displayIfNeeded];
+      got = [self dlgGuardColourOf: c[1]];
+      [seen addObject: [NSString stringWithFormat: @"its pass %@", DlgRedrawHex (got)]];
+      for (i = 1; i <= 2; i++)
+        {
+          [self dlgSameCycles: 1];
+          got = [self dlgGuardColourOf: c[1]];
+          [seen addObject: [NSString stringWithFormat: @"cycle %lu %@", (unsigned long)i, DlgRedrawHex (got)]];
+        }
+      if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+        {
+          [bad addObject: [NSString stringWithFormat: @"the new window's second tile still %@, wanted %@",
+            DlgRedrawHex (got), DlgRedrawHex (DlgRedrawDimmed (green))]];
+        }
+      if ([bad count] == 0) [self pass: @"dialog-dim-lifetime-reuse" detail: [seen componentsJoinedByString: @"; "]];
+      else [self fail: @"dialog-dim-lifetime-reuse" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+        [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+      [self dlgGuardEnd: pc];
+    }
+  {
+    NSEnumerator *e = [spare objectEnumerator];
+    NSWindow *w;
+
+    while ((w = [e nextObject]) != nil)
+      [self dlgGuardEnd: w];
+  }
+
+  /* 2. Marking the frame view for the deferred repair raises: the rect
+        waiting for it must not be left retained. Armed by A's second tile
+        drawing in A's nested pass, so the next mark is the repair's. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  valueClass = [[NSValue valueWithRect: NSZeroRect] class];
+  {
+    NSView *frameView;
+    Class restore;
+    NSUInteger valuesBefore, valuesAfter;
+    BOOL caught = NO;
+    int marksBefore;
+
+    pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+    frameView = [[pa contentView] superview];
+    restore = QuirkProbeMakeFrameMarkRaise (frameView);
+    [self dlgLifeArrange: a with: b[0]];
+    a[1]->_armMarkRaise = YES;
+    QuirkProbeFrameMarkRaises = 0;
+    {
+      CREATE_AUTORELEASE_POOL (pool);
+      valuesBefore = GSDebugAllocationCount (valueClass);
+      marksBefore = QuirkProbeFrameMarkCalls;
+      NS_DURING
+        [pa displayIfNeeded];
+      NS_HANDLER
+        caught = [[localException name] isEqualToString: @"QuirkProbeFrameMarkRaise"];
+      NS_ENDHANDLER
+      [pool release];
+    }
+    valuesAfter = GSDebugAllocationCount (valueClass);
+    a[1]->_armMarkRaise = NO;
+    QuirkProbeFrameMarkRaises = 0;
+    object_setClass (frameView, restore);
+    [seen addObject: [NSString stringWithFormat: @"the repair's mark raised: %@; frame-view marks during the pass %d; "
+      @"%@ instances %lu before, %lu after", caught ? @"caught" : @"no exception",
+      QuirkProbeFrameMarkCalls - marksBefore, NSStringFromClass (valueClass),
+      (unsigned long)valuesBefore, (unsigned long)valuesAfter]];
+    if (caught == NO)
+      [bad addObject: @"the mark's exception didn't come through: case not reached"];
+    if (valuesAfter > valuesBefore)
+      [bad addObject: [NSString stringWithFormat: @"%lu rect value(s) left retained",
+        (unsigned long)(valuesAfter - valuesBefore)]];
+    /* Afterwards the window still dims what it repaints. */
+    [a[1] setNeedsDisplay: YES];
+    [pa displayIfNeeded];
+    got = [self dlgGuardColourOf: a[1]];
+    [seen addObject: [NSString stringWithFormat: @"then a plain repaint %@", DlgRedrawHex (got)]];
+    if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+      [bad addObject: [NSString stringWithFormat: @"after the exception a repaint gives %@", DlgRedrawHex (got)]];
+    [self dlgGuardEnd: pa];
+  }
+  if ([bad count] == 0) [self pass: @"dialog-dim-lifetime-raise" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-lifetime-raise" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pb];
+  GSDebugAllocationActive (wasActive);
 }
 
 - (void) checkDialogDimGuard
@@ -12259,6 +12469,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     {
       [self checkDialogDimPartialRedraw];
       [self checkDialogDimSameWindow];
+      [self checkDialogDimLifetime];
       [self checkDialogDimGuard];
       [self finish];
       return;
@@ -12606,6 +12817,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDialogOverlayOwnership];
   [self checkDialogDimPartialRedraw];
   [self checkDialogDimSameWindow];
+  [self checkDialogDimLifetime];
   [self checkDialogDimGuard];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
