@@ -6095,6 +6095,45 @@ QuirkProbeDispatchQueued (void)
       [self pass: @"menu-keys-stay-in-menu" detail: detail];
   }
 
+  /* A click on ☰ through the window (as a real one comes) leaves the
+     keys in the field being edited. */
+  {
+    NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+    NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+    NSTimer *step, *fallback;
+    NSText *editor;
+    id responder;
+
+    [window makeFirstResponder: field];
+    editor = [window fieldEditor: NO forObject: field];
+    [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+             atStart: NO];
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    /* As the application's loop takes it: fetched (so it's the current
+       event), then sent. */
+    [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1]
+             atStart: YES];
+    [NSApp sendEvent: [NSApp nextEventMatchingMask: NSLeftMouseDownMask untilDate: [NSDate distantPast]
+                                            inMode: NSDefaultRunLoopMode dequeue: YES]];
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDispatchQueued ();
+    responder = [window firstResponder];
+    if (QuirkProbeKeysMenuSeen && editor != nil && responder == editor)
+      [self pass: @"menu-click-keeps-field-focus" detail: @"menu shown; the field editor still has the keys"];
+    else
+      [self fail: @"menu-click-keeps-field-focus" detail: [NSString stringWithFormat: @"menu %@; keys with %@ (field editor %@)",
+        QuirkProbeKeysMenuSeen ? @"shown" : @"not shown", NSStringFromClass ([responder class]),
+        responder == editor ? @"yes" : @"no"]];
+  }
+
   /* A1: ☰ takes the keys, and Space opens it. */
   {
     BOOL took = [window makeFirstResponder: button];
