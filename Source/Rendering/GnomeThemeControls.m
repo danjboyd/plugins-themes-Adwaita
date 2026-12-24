@@ -2173,6 +2173,16 @@ GnomeThemeDrawTabLabel(NSString *label,
   NSWindow *window = [event window];
   BOOL visible = GnomeThemeWindowFocusVisible (window);
 
+  /* F10, on its own, opens the primary menu (GNOME's apps), before the
+     window or its views see it. */
+  if ([event type] == NSKeyDown
+    && [[event charactersIgnoringModifiers] isEqualToString: [NSString stringWithFormat: @"%C", (unichar)NSF10FunctionKey]]
+    && ([event modifierFlags] & (NSShiftKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSCommandKeyMask)) == 0
+    && GnomeThemeOpenPrimaryMenuFromKeyboard ([NSApp keyWindow] != nil ? [NSApp keyWindow] : window))
+    {
+      return;
+    }
+
   switch ([event type])
     {
       case NSKeyDown:

@@ -54,6 +54,8 @@ void GnomeThemeDrawApplicationMenuIcon(NSRect rect, NSColor *color);
 /* YES when the app asked for GNOME's primary menu instead of a menu bar
    (the GnomeThemeMenuStyle default set to "primary"). */
 BOOL GnomeThemeUsesPrimaryMenu(void);
+/* F10: opens the window's ☰ menu; NO when it has none. */
+BOOL GnomeThemeOpenPrimaryMenuFromKeyboard(NSWindow *window);
 /* Where a context menu opened at `point` goes: GTK's place by the pointer,
    kept on `screen` (#20). */
 NSPoint GnomeThemeContextMenuOrigin(NSPoint point, NSSize size, NSRect screen);

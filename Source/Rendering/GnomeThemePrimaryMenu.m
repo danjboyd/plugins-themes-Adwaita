@@ -187,8 +187,11 @@ GnomeThemeEndMenuTracking(NSMenu *menu, NSTimeInterval timestamp)
 }
 
 /* Escape closes a menu, as it closes GNOME's popovers. GNUstep's menu
-   tracking ignores keys, so a timer in the tracking mode looks for it.
-   Other keys stay queued for the window. */
+   tracking ignores keys, so a timer in the tracking mode takes them: every
+   key pressed while a menu is open is the menu's, as in a GNOME popover.
+   Escape closes it, wherever it is among them; the others are dropped,
+   rather than reach the window after the menu closes (typed text in a
+   field, Return on the default button, a shortcut run late). */
 @interface GnomeThemeMenuEscape : NSObject
 + (void) closeMenuOnEscape: (NSTimer *)timer;
 @end
@@ -197,22 +200,22 @@ GnomeThemeEndMenuTracking(NSMenu *menu, NSTimeInterval timestamp)
 
 + (void) closeMenuOnEscape: (NSTimer *)timer
 {
-  NSEvent *key = [NSApp nextEventMatchingMask: NSKeyDownMask
-                                    untilDate: [NSDate distantPast]
-                                       inMode: NSEventTrackingRunLoopMode
-                                      dequeue: NO];
+  NSString *escape = [NSString stringWithFormat: @"%C", (unichar)0x1b];
   NSMenu *menu = [timer userInfo];
+  NSEvent *key;
 
-  if (key == nil || [[key charactersIgnoringModifiers] isEqualToString: [NSString stringWithFormat: @"%C", (unichar)0x1b]] == NO)
+  while ((key = [NSApp nextEventMatchingMask: NSKeyDownMask | NSKeyUpMask
+                                   untilDate: [NSDate distantPast]
+                                      inMode: NSEventTrackingRunLoopMode
+                                     dequeue: YES]) != nil)
     {
-      return;
+      if ([key type] == NSKeyDown && [[key charactersIgnoringModifiers] isEqualToString: escape])
+        {
+          GnomeThemeEndMenuTracking (menu, [key timestamp]);
+          [timer invalidate];
+          return;
+        }
     }
-  [NSApp nextEventMatchingMask: NSKeyDownMask
-                     untilDate: [NSDate distantPast]
-                        inMode: NSEventTrackingRunLoopMode
-                       dequeue: YES];
-  GnomeThemeEndMenuTracking (menu, [key timestamp]);
-  [timer invalidate];
 }
 
 @end
@@ -245,6 +248,24 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
                              pressure: 1.0];
   [menuView mouseDown: press];
   [menu closeTransient];
+}
+
+static NSView *
+GnomeThemePrimaryMenuButtonIn (NSView *view);
+
+/* F10 opens the primary menu, as in GNOME's apps. YES when `window` has
+   a ☰ to open. */
+BOOL
+GnomeThemeOpenPrimaryMenuFromKeyboard (NSWindow *window)
+{
+  NSView *button = (window != nil) ? GnomeThemePrimaryMenuButtonIn ([[window contentView] superview]) : nil;
+
+  if (button == nil || [button isHiddenOrHasHiddenAncestor] || [button window] != window)
+    {
+      return NO;
+    }
+  [button performSelector: @selector(showPrimaryMenu)];
+  return YES;
 }
 
 /* The ☰ button: a flat header bar button, drawn on the toolbar's background
@@ -358,11 +379,58 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
       [path fill];
     }
   GnomeThemeDrawApplicationMenuIcon (button, textColor);
+  if ([[self window] firstResponder] == self)
+    {
+      /* Drawn only while the window shows the keys (GSTheme's focus
+         frame checks it). */
+      [theme drawFocusFrame: button view: self];
+    }
 }
 
 - (BOOL) acceptsFirstMouse: (NSEvent *)event
 {
   return YES;
+}
+
+/* As GTK's menu button: it takes the keys (Tab reaches it), shows the
+   ring when the keys are shown, and Space, Return or Down opens the menu.
+   Not from a click: GNUstep gives a clicked view the keys when it takes
+   them, which would end the editing of a field to open the menu. */
+- (BOOL) acceptsFirstResponder
+{
+  NSEventType type = [[NSApp currentEvent] type];
+
+  return type != NSLeftMouseDown && type != NSRightMouseDown && type != NSOtherMouseDown;
+}
+
+- (BOOL) becomeFirstResponder
+{
+  [self setNeedsDisplay: YES];
+  return YES;
+}
+
+- (BOOL) resignFirstResponder
+{
+  [self setNeedsDisplay: YES];
+  return YES;
+}
+
+- (void) keyDown: (NSEvent *)event
+{
+  NSString *keys = [event charactersIgnoringModifiers];
+  unichar key = ([keys length] > 0) ? [keys characterAtIndex: 0] : 0;
+
+  if (key == ' ' || key == '\r' || key == '\n' || key == 0x03 || key == NSDownArrowFunctionKey)
+    {
+      [self showPrimaryMenu];
+      return;
+    }
+  [super keyDown: event];
+}
+
+- (void) performClick: (id)sender
+{
+  [self showPrimaryMenu];
 }
 
 /* Shows the primary menu under the button, right edges aligned, as
@@ -418,6 +486,29 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
 }
 
 @end
+
+static NSView *
+GnomeThemePrimaryMenuButtonIn (NSView *view)
+{
+  NSEnumerator *e;
+  NSView *subview;
+
+  if ([view isKindOfClass: [GnomeThemePrimaryMenuButton class]])
+    {
+      return view;
+    }
+  e = [[view subviews] objectEnumerator];
+  while ((subview = [e nextObject]) != nil)
+    {
+      NSView *found = GnomeThemePrimaryMenuButtonIn (subview);
+
+      if (found != nil)
+        {
+          return found;
+        }
+    }
+  return nil;
+}
 
 NSView *
 GnomeThemeNewHeaderBarMenuButton(void)
