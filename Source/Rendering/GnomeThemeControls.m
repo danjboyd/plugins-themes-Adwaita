@@ -2173,16 +2173,6 @@ GnomeThemeDrawTabLabel(NSString *label,
   NSWindow *window = [event window];
   BOOL visible = GnomeThemeWindowFocusVisible (window);
 
-  /* F10, on its own, opens the primary menu (GNOME's apps), before the
-     window or its views see it. */
-  if ([event type] == NSKeyDown
-    && [[event charactersIgnoringModifiers] isEqualToString: [NSString stringWithFormat: @"%C", (unichar)NSF10FunctionKey]]
-    && ([event modifierFlags] & (NSShiftKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSCommandKeyMask)) == 0
-    && GnomeThemeOpenPrimaryMenuFromKeyboard ([NSApp keyWindow] != nil ? [NSApp keyWindow] : window))
-    {
-      return;
-    }
-
   if (GnomeThemeHeldMenuKeySwallows (event))
     {
       return;
@@ -2207,6 +2197,29 @@ GnomeThemeDrawTabLabel(NSString *label,
       objc_setAssociatedObject (window, &GnomeThemeFocusVisibleKey,
                                 [NSNumber numberWithBool: visible], OBJC_ASSOCIATION_RETAIN);
       GnomeThemeRedisplayFocusedView (window);
+    }
+  /* F10, on its own, opens the primary menu (GNOME's apps), but the app's
+     own F10 comes first: libs-gui's key-down order, with ☰ between the key
+     equivalents (key window, main menu, Services) and the window. A view's
+     own F10 in -keyDown: loses to ☰; a disabled F10 menu item takes the key
+     (no ☰), as NSMenu answers YES for it. An autorepeat doesn't open it
+     (libs-back marks none on X11 today). */
+  if ([event type] == NSKeyDown
+    && [[event charactersIgnoringModifiers] isEqualToString: [NSString stringWithFormat: @"%C", (unichar)NSF10FunctionKey]]
+    && ([event modifierFlags] & (NSShiftKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSCommandKeyMask)) == 0)
+    {
+      NSApplication *app = (NSApplication *)self;
+      NSWindow *keyWindow = [app keyWindow];
+
+      if ([keyWindow performKeyEquivalent: event] == NO
+        && [[app mainMenu] performKeyEquivalent: event] == NO
+        && [[app servicesMenu] performKeyEquivalent: event] == NO
+        && ([event isARepeat]
+          || GnomeThemeOpenPrimaryMenuFromKeyboard (keyWindow != nil ? keyWindow : window) == NO))
+        {
+          [[event window] sendEvent: event];
+        }
+      return;
     }
   if (originalIMP != NULL)
     {
