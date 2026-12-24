@@ -371,9 +371,8 @@ GnomeThemeDialogShadowLayer (NSRect rect, CGFloat radius, CGFloat y,
    window, so while the window is dimmed that background is the dimmed
    window colour: the corners then match what is around them. */
 static void
-GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
+GnomeThemeDialogPanelTakeDimFor (GnomeThemeDialogOverlay *overlay, NSWindow *panel)
 {
-  NSWindow *panel = overlay->_panel;
   NSColor *under;
   CGFloat r, g, b, a, dim;
 
@@ -424,6 +423,28 @@ GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
       }
   }
   [panel display];
+}
+
+/* The newest panel's corners. */
+static void
+GnomeThemeDialogPanelTakeDim (GnomeThemeDialogOverlay *overlay)
+{
+  GnomeThemeDialogPanelTakeDimFor (overlay, overlay->_panel);
+}
+
+/* Every panel's corners: what is under the older ones changed too (the
+   window grew, or a dialog over them ended and took its shadow). A copy:
+   reading back displays the window. */
+static void
+GnomeThemeDialogPanelTakeDimAll (GnomeThemeDialogOverlay *overlay)
+{
+  NSArray *panels = [NSArray arrayWithArray: overlay->_panels];
+  NSUInteger i;
+
+  for (i = 0; i < [panels count]; i++)
+    {
+      GnomeThemeDialogPanelTakeDimFor (overlay, [panels objectAtIndex: i]);
+    }
 }
 
 /* A dialog's panel comes up over the window: kept, with its own
@@ -521,8 +542,12 @@ GnomeThemeDialogOverlayPanelEnded (GnomeThemeDialogOverlay *overlay, NSWindow *p
     }
   else
     {
-      /* The shadow moves to the newest remaining panel. */
+      /* The shadow moves to the newest remaining panel, and the others'
+	 corners are read again: the one that ended may have left its
+	 shadow in them, or the window changed under them while it was the
+	 newest (#2381 P1). */
       [overlay setNeedsDisplay: YES];
+      GnomeThemeDialogPanelTakeDimAll (overlay);
     }
 }
 
@@ -676,7 +701,15 @@ GnomeThemeDialogOverlayOf (NSWindow *parent)
 	  continue;
 	}
       [overlay setNeedsDisplay: YES];
-      GnomeThemeDialogPanelTakeDim (overlay);
+      if (window == changed)
+	{
+	  /* The window itself: what is under every panel may have moved. */
+	  GnomeThemeDialogPanelTakeDimAll (overlay);
+	}
+      else
+	{
+	  GnomeThemeDialogPanelTakeDim (overlay);
+	}
     }
 }
 
@@ -799,15 +832,19 @@ GnomeThemeDialogDimCollect (NSView *view, NSView *frameView, NSView *overlay,
    that repair. */
 static char GnomeThemeDimPendingKey;
 static char GnomeThemeDimRepairKey;
+/* The windows whose pass is running: a view that asks its own window to
+   display while being drawn gets the plain pass, so nothing is gathered
+   mid-draw, but another window's pass started from inside this one is
+   repaired as usual. */
+static NSHashTable *GnomeThemeDimActive = NULL;
+/* A view drawn outside its window's pass (its own -display, or the frame
+   view's -displayIfNeeded): the outermost such call, so that the views it
+   draws inside it aren't counted again. */
+static NSUInteger GnomeThemeDimDirectDepth = 0;
 
 - (void) _overrideNSWindowMethod_displayIfNeeded
 {
   typedef void (*DisplayIfNeededIMP)(id, SEL);
-  /* The windows whose pass is running: a view that asks its own window to
-     display while being drawn gets the plain pass, so nothing is gathered
-     mid-draw, but another window's pass started from inside this one is
-     repaired as usual. */
-  static NSHashTable *active = NULL;
   /* NSView's _invalidRect, used only if the runtime says it's an NSRect:
      otherwise every window gets the plain pass. */
   static Ivar invalidIvar = NULL;
@@ -815,6 +852,7 @@ static char GnomeThemeDimRepairKey;
   DisplayIfNeededIMP originalIMP
     = (DisplayIfNeededIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
   NSWindow *window = (NSWindow *)self;
+  NSRect passDirty;
 
   if (originalIMP == NULL)
     {
@@ -828,16 +866,16 @@ static char GnomeThemeDimRepairKey;
       invalidIvar = (type != NULL && strcmp (type, @encode (NSRect)) == 0) ? ivar : NULL;
       invalidIvarChecked = YES;
     }
-  if (active == NULL)
+  if (GnomeThemeDimActive == NULL)
     {
-      active = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
+      GnomeThemeDimActive = NSCreateHashTable (NSNonOwnedPointerHashCallBacks, 4);
     }
   if (invalidIvar == NULL || [window viewsNeedDisplay] == NO)
     {
       originalIMP (self, _cmd);
       return;
     }
-  if (NSHashGet (active, self) != NULL)
+  if (NSHashGet (GnomeThemeDimActive, self) != NULL)
     {
       /* Its own pass is running: this one draws plainly. Note what it will
 	 draw (only reading, nothing is marked mid-draw), to be repaired
@@ -864,9 +902,10 @@ static char GnomeThemeDimRepairKey;
       originalIMP (self, _cmd);
       return;
     }
-  NSHashInsert (active, self);
+  NSHashInsert (GnomeThemeDimActive, self);
   /* Everything from here, gathering included, inside the handler: an
      exception leaves this window's mark behind for no one. */
+  passDirty = NSZeroRect;
   NS_DURING
     {
       NSView *frameView = [[window contentView] superview];
@@ -882,18 +921,19 @@ static char GnomeThemeDimRepairKey;
 	    {
 	      [frameView setNeedsDisplayInRect: dirty];
 	    }
+	  passDirty = dirty;
 	}
       originalIMP (self, _cmd);
     }
   NS_HANDLER
     {
-      NSHashRemove (active, self);
+      NSHashRemove (GnomeThemeDimActive, self);
       objc_setAssociatedObject (self, &GnomeThemeDimPendingKey, nil, OBJC_ASSOCIATION_RETAIN);
       objc_setAssociatedObject (self, &GnomeThemeDimRepairKey, nil, OBJC_ASSOCIATION_RETAIN);
       [localException raise];
     }
   NS_ENDHANDLER
-  NSHashRemove (active, self);
+  NSHashRemove (GnomeThemeDimActive, self);
   /* What a nested pass drew plainly: marked now that the pass is over,
      and drawn, dimmed, in the window's next ordinary display. At most one
      such repair in a row: if the repair's own pass leaves more (a view
@@ -915,6 +955,99 @@ static char GnomeThemeDimRepairKey;
 				  [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN);
       }
   }
+  /* What repainted under a panel's corners: they show the window as it is
+     now (read back after the pass, so dimmed and shadowed). */
+  if (NSIsEmptyRect (passDirty) == NO)
+    {
+      GnomeThemeDialogOverlay *overlay = GnomeThemeDialogOverlayOf (window);
+      NSView *frameView = [[window contentView] superview];
+      NSArray *panels = (overlay != nil) ? [NSArray arrayWithArray: overlay->_panels] : nil;
+      NSUInteger i;
+
+      for (i = 0; i < [panels count]; i++)
+	{
+	  NSWindow *panel = [panels objectAtIndex: i];
+	  NSRect frame = [panel frame];
+	  NSPoint origin = [window convertScreenToBase: frame.origin];
+	  NSRect under = [frameView convertRect: NSMakeRect (origin.x, origin.y, NSWidth (frame), NSHeight (frame))
+				       fromView: nil];
+
+	  if (NSIntersectsRect (under, passDirty))
+	    {
+	      GnomeThemeDialogPanelTakeDimFor (overlay, panel);
+	    }
+	}
+    }
+}
+
+/* A view drawn outside its window's pass: its own -display or
+   -displayRect:, or the frame view's -displayIfNeeded (libs-gui's
+   orderWindow: calls it). It draws without the dim over it; what it drew
+   is marked on the frame view, so the window's next ordinary display
+   draws it again under the dim, once. Drawing into another context (a
+   cache, printing) is left alone. */
+- (void) _overrideNSViewMethod_displayRectIgnoringOpacity: (NSRect)rect
+						inContext: (NSGraphicsContext *)context
+{
+  typedef void (*DisplayIMP)(id, SEL, NSRect, NSGraphicsContext *);
+  DisplayIMP originalIMP = (DisplayIMP)GnomeThemeOriginalMethod (_cmd, self, [NSView class]);
+  NSView *view = (NSView *)self;
+  NSWindow *window;
+  NSView *frameView;
+  GnomeThemeDialogOverlay *overlay;
+  NSRect drawn;
+
+  if (originalIMP == NULL)
+    {
+      return;
+    }
+  window = (GnomeThemeDimDirectDepth == 0) ? [view window] : nil;
+  if (window == nil
+    || (GnomeThemeDimActive != NULL && NSHashGet (GnomeThemeDimActive, window) != NULL)
+    || (context != nil && context != [window graphicsContext]))
+    {
+      originalIMP (self, _cmd, rect, context);
+      return;
+    }
+  /* From here, on a window with a dim, this is the outermost draw outside
+     its pass, even when it isn't one to repair (the frame view itself, as
+     -[NSWindow display] draws it, dim included): the views it draws are
+     inside it. */
+  frameView = [[window contentView] superview];
+  overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
+  if (overlay == nil)
+    {
+      /* No dim on this window: nothing to repair, and no reason to hide
+	 another window's draws started from inside this one. */
+      originalIMP (self, _cmd, rect, context);
+      return;
+    }
+  if (view == frameView || [view isDescendantOf: frameView] == NO || [view isDescendantOf: overlay])
+    {
+      overlay = nil;
+    }
+  GnomeThemeDimDirectDepth++;
+  NS_DURING
+    {
+      originalIMP (self, _cmd, rect, context);
+    }
+  NS_HANDLER
+    {
+      GnomeThemeDimDirectDepth--;
+      [localException raise];
+    }
+  NS_ENDHANDLER
+  GnomeThemeDimDirectDepth--;
+  if (overlay == nil)
+    {
+      return;
+    }
+  drawn = NSIntersectionRect ([frameView convertRect: NSIntersectionRect (rect, [view visibleRect]) fromView: view],
+			      [frameView bounds]);
+  if (NSIsEmptyRect (drawn) == NO)
+    {
+      [frameView setNeedsDisplayInRect: drawn];
+    }
 }
 @end
 
