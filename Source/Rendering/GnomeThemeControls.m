@@ -2183,6 +2183,10 @@ GnomeThemeDrawTabLabel(NSString *label,
       return;
     }
 
+  if (GnomeThemeHeldMenuKeySwallows (event))
+    {
+      return;
+    }
   switch ([event type])
     {
       case NSKeyDown:

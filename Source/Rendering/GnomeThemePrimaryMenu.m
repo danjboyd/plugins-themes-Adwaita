@@ -264,6 +264,96 @@ GnomeThemeMenuHighlight (NSMenu *menu, NSInteger index)
   [view setHighlightedItemIndex: index];
 }
 
+
+/* The Escape or Return that closed a menu, while it's held: X11 marks no
+   key-down as a repeat (libs-back), and a held key comes as key-downs, or
+   key-up and key-down pairs with the same time. Its repeats and first
+   key-up are dropped, so they don't reach the field, the default button
+   or a modal session the menu's item opened. A fresh press goes through:
+   a key-down after its key-up at another time, or after another key, the
+   app losing focus, or a second with none of this key. Kept when another
+   window of the app takes key: an alert the item opened must not get the
+   held Return (a fresh press there before its key-up is dropped once). */
+static BOOL GnomeThemeHeldKeyArmed = NO;
+static unsigned short GnomeThemeHeldKeyCode = 0;
+static NSTimeInterval GnomeThemeHeldKeyLast = 0;
+static NSTimeInterval GnomeThemeHeldKeyUpTime = -1;
+static NSTimeInterval GnomeThemeHeldKeyArmedAt = 0;
+
+@interface GnomeThemeHeldKeyObserver : NSObject
++ (void) appResigned: (NSNotification *)notification;
+@end
+
+@implementation GnomeThemeHeldKeyObserver
++ (void) appResigned: (NSNotification *)notification
+{
+  GnomeThemeHeldKeyArmed = NO;
+}
+@end
+
+static void
+GnomeThemeArmHeldKey (NSEvent *key)
+{
+  static BOOL observing = NO;
+
+  if (observing == NO)
+    {
+      [[NSNotificationCenter defaultCenter] addObserver: [GnomeThemeHeldKeyObserver class]
+                                               selector: @selector(appResigned:)
+                                                   name: NSApplicationDidResignActiveNotification
+                                                 object: nil];
+      observing = YES;
+    }
+  GnomeThemeHeldKeyArmed = YES;
+  GnomeThemeHeldKeyCode = [key keyCode];
+  GnomeThemeHeldKeyLast = [key timestamp];
+  GnomeThemeHeldKeyUpTime = -1;
+  GnomeThemeHeldKeyArmedAt = [NSDate timeIntervalSinceReferenceDate];
+}
+
+BOOL
+GnomeThemeHeldMenuKeySwallows (NSEvent *event)
+{
+  NSEventType type = [event type];
+  NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+
+  if (GnomeThemeHeldKeyArmed == NO || (type != NSKeyDown && type != NSKeyUp))
+    return NO;
+  if ([event keyCode] != GnomeThemeHeldKeyCode)
+    {
+      if (type == NSKeyDown)
+        GnomeThemeHeldKeyArmed = NO;
+      return NO;
+    }
+  /* Timestamps are the X server's; the timeout counts real time since
+     the last of this key seen. */
+  if (now - GnomeThemeHeldKeyArmedAt > 1.0)
+    {
+      GnomeThemeHeldKeyArmed = NO;
+      return NO;
+    }
+  if (type == NSKeyUp)
+    {
+      if (GnomeThemeHeldKeyUpTime >= 0)
+        {
+          GnomeThemeHeldKeyArmed = NO;   /* a second key-up: it's over */
+          return NO;
+        }
+      GnomeThemeHeldKeyUpTime = [event timestamp];
+      GnomeThemeHeldKeyArmedAt = now;
+      return YES;
+    }
+  if (GnomeThemeHeldKeyUpTime >= 0 && [event timestamp] != GnomeThemeHeldKeyUpTime)
+    {
+      GnomeThemeHeldKeyArmed = NO;       /* released, then pressed again */
+      return NO;
+    }
+  GnomeThemeHeldKeyUpTime = -1;          /* a repeat (alone, or a pair's down) */
+  GnomeThemeHeldKeyLast = [event timestamp];
+  GnomeThemeHeldKeyArmedAt = now;
+  return YES;
+}
+
 /* Handles one key pressed while `root` is tracked. YES when it ended
    tracking. */
 static BOOL
@@ -278,6 +368,8 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 
   if (c == 0x1b)
     {
+      if ([key type] == NSKeyDown)
+        GnomeThemeArmHeldKey (key);
       GnomeThemeEndMenuTracking (root, [key timestamp]);
       return YES;
     }
@@ -319,6 +411,7 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
         else if (c != NSRightArrowFunctionKey && GnomeThemeMenuItemCanBeChosen (item))
           {
             ASSIGN (GnomeThemeKeyChosenItem, item);
+            GnomeThemeArmHeldKey (key);
             GnomeThemeEndMenuTracking (root, [key timestamp]);
             return YES;
           }

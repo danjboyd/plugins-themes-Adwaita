@@ -56,6 +56,9 @@ void GnomeThemeDrawApplicationMenuIcon(NSRect rect, NSColor *color);
 BOOL GnomeThemeUsesPrimaryMenu(void);
 /* F10: opens the window's ☰ menu; NO when it has none. */
 BOOL GnomeThemeOpenPrimaryMenuFromKeyboard(NSWindow *window);
+/* YES when `event` is the held Escape or Return that closed a menu (a
+   repeat, or its first key-up), to be dropped. */
+BOOL GnomeThemeHeldMenuKeySwallows(NSEvent *event);
 /* Where a context menu opened at `point` goes: GTK's place by the pointer,
    kept on `screen` (#20). */
 NSPoint GnomeThemeContextMenuOrigin(NSPoint point, NSSize size, NSRect screen);
