@@ -2689,6 +2689,121 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
       [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
 }
 
+/* #2392 R1: a dialog up, then the colour scheme switched live (the
+   probe's own GSettings keyfile, as GNOME would): the panel's corners
+   must show the dimmed window in the new scheme. The scheme is put back
+   after. */
+static BOOL QuirkProbeSettingsChanged = NO;
+
+- (void) noteDesktopSettingsChanged: (NSNotification *)notification
+{
+  QuirkProbeSettingsChanged = YES;
+}
+
+static NSString *
+QuirkProbeGSettings (NSArray *arguments)
+{
+  NSTask *task = AUTORELEASE ([[NSTask alloc] init]);
+  NSPipe *pipe = [NSPipe pipe];
+  NSData *data;
+
+  [task setLaunchPath: @"/usr/bin/gsettings"];
+  [task setArguments: arguments];
+  [task setStandardOutput: pipe];
+  NS_DURING
+    [task launch];
+  NS_HANDLER
+    return nil;
+  NS_ENDHANDLER
+  data = [[pipe fileHandleForReading] readDataToEndOfFile];
+  [task waitUntilExit];
+  if ([task terminationStatus] != 0)
+    return nil;
+  return AUTORELEASE ([[NSString alloc] initWithData: data encoding: NSUTF8StringEncoding]);
+}
+
+/* Sets the scheme and waits for the theme to take it (at most 5 s). */
+- (BOOL) dlgSetScheme: (NSString *)scheme
+{
+  NSDate *limit = [NSDate dateWithTimeIntervalSinceNow: 5.0];
+
+  QuirkProbeSettingsChanged = NO;
+  if (QuirkProbeGSettings ([NSArray arrayWithObjects: @"set", @"org.gnome.desktop.interface",
+                                    @"color-scheme", scheme, nil]) == nil)
+    return NO;
+  while (QuirkProbeSettingsChanged == NO && [limit timeIntervalSinceNow] > 0)
+    {
+      [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+                               beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+    }
+  return QuirkProbeSettingsChanged;
+}
+
+- (void) checkDialogDimSchemeSwitch
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSString *before = [QuirkProbeGSettings ([NSArray arrayWithObjects: @"get", @"org.gnome.desktop.interface",
+                                                    @"color-scheme", nil])
+    stringByTrimmingCharactersInSet: [NSCharacterSet characterSetWithCharactersInString: @"'\n "]];
+  NSString *other;
+  NSWindow *parent;
+  NSPanel *panel;
+  NSView *frameView;
+  NSPoint inside;
+  NSColor *underBefore, *underAfter;
+  NSString *what1, *what2;
+  BOOL stale1, stale2, switched;
+
+  if (before == nil)
+    {
+      [self skip: @"dialog-dim-scheme-switch" detail: @"gsettings not usable here"];
+      return;
+    }
+  other = [before isEqualToString: @"prefer-dark"] ? @"default" : @"prefer-dark";
+  [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(noteDesktopSettingsChanged:)
+                                               name: @"GnomeThemeDesktopSettingsDidChangeNotification" object: nil];
+  parent = [self windowWithFrame: NSMakeRect (80, 220, 400, 260) title: @"QuirkProbe Dialog Scheme"];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  panel = [self dlgOwnPanelOver: parent at: 30 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 80)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  /* Clear of the panel, for the window's own dimmed colour. */
+  inside = [frameView convertPoint: NSMakePoint (NSMaxX ([[parent contentView] bounds]) - 10, 10)
+                          fromView: [parent contentView]];
+  underBefore = DlgRedrawRead (parent, inside);
+  what1 = [self dlgCornerOf: panel over: parent stale: &stale1];
+
+  switched = [self dlgSetScheme: other];
+  [self dlgSameCycles: 2];
+  [parent displayIfNeeded];
+  underAfter = DlgRedrawRead (parent, inside);
+  what2 = [self dlgCornerOf: panel over: parent stale: &stale2];
+
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+  [self dlgSetScheme: before];
+  [self dlgSameCycles: 1];
+  [[NSNotificationCenter defaultCenter] removeObserver: self
+                                                  name: @"GnomeThemeDesktopSettingsDidChangeNotification" object: nil];
+  {
+    NSString *detail = [NSString stringWithFormat: @"%@ -> %@: window %@ -> %@; before: %@; after: %@",
+      before, other, DlgRedrawHex (underBefore), DlgRedrawHex (underAfter), what1, what2];
+
+    if (switched == NO || DlgRedrawNear (underBefore, underAfter))
+      [self skip: @"dialog-dim-scheme-switch" detail: [@"no live change seen; " stringByAppendingString: detail]];
+    else if (stale1 || stale2)
+      [self fail: @"dialog-dim-scheme-switch" detail: detail];
+    else
+      [self pass: @"dialog-dim-scheme-switch" detail: detail];
+  }
+}
+
 /* The theme switched away with a dim up, then back: the overlay goes with
    it, the panel's own colour comes back, a repaint is plain, and nothing
    is widened or dimmed after. Last in its run: it changes the theme. */
@@ -12970,6 +13085,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkDialogDimNestedClipped];
       [self checkDialogDimDirectDisplay];
       [self checkDialogDimCornersFollowContent];
+      [self checkDialogDimSchemeSwitch];
       [self checkDialogDimThemeTeardown];
       [self finish];
       return;
