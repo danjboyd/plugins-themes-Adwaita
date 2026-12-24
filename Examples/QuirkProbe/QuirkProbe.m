@@ -141,11 +141,34 @@ typedef struct
 
 typedef BOOL (*QuirkProbePixelTest)(NSUInteger red, NSUInteger green, NSUInteger blue);
 
-/* Dark text on a light control: well below the Adwaita borders and fills,
-   and below the accent blue, which only focus rings use here. */
+/* Whether the run's palette is dark (GNOME's dark style): the window
+   background's red + green + blue below half. Read once. */
+static int QuirkProbeDarkPalette = -1;
+
+static BOOL
+QuirkProbeUsesDarkPalette (void)
+{
+  if (QuirkProbeDarkPalette < 0)
+    {
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+      QuirkProbeDarkPalette = (background != nil
+        && ([background redComponent] + [background greenComponent] + [background blueComponent]) * 255.0 < 383.0) ? 1 : 0;
+    }
+  return QuirkProbeDarkPalette == 1;
+}
+
+/* Text on a control: dark text on a light one, well below the Adwaita
+   borders and fills, and below the accent blue, which only focus rings
+   use here. In the dark palette, light text on a dark one, as far above
+   them (the same distance from the background, the other way). */
 static BOOL
 QuirkProbeIsTextInk (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (red + green + blue) > 551;
+    }
   return (red + green + blue) < 306;
 }
 
