@@ -6124,6 +6124,76 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
     }
 }
 
+/* A control for toolbar-edges-light in every style (overnight #653,
+   15833): toolbar-edges-light counts "dark" pixels, which a dark window
+   is all of. This doesn't change it. It asks whether a detector that
+   measures from the column's own background could catch GSTheme's
+   fallback border (its -toolbarBorderColor with no theme colour:
+   darkGrayColor) without also catching what the theme draws itself:
+   the largest distance of the theme's own column from its background
+   against the fallback's. Pass: they are at least 30 apart. */
+- (void) checkToolbarEdgeFallbackControl
+{
+  NSView *frameView = [[_toolbarWindow contentView] superview];
+  NSView *toolbarView = QuirkProbeFindViewOfClass (frameView, NSClassFromString (@"GSToolbarView"));
+  NSBitmapImageRep *rep = QuirkProbeRender (frameView);
+  NSInteger bottom = 120, x = [rep pixelsWide] - 5, y, n;
+  NSUInteger counts[766];
+  NSUInteger rgb[3], bg[3] = {0, 0, 0};
+  NSInteger mode = 0, ownMax = 0, fallbackDistance, paletteDistance;
+  NSColor *fallback = [[NSColor darkGrayColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *palette = [[[GSTheme theme] toolbarBorderColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSString *detail;
+
+  if (toolbarView != nil)
+    {
+      NSRect frame = [toolbarView convertRect: [toolbarView bounds] toView: frameView];
+
+      bottom = (NSInteger)([frameView isFlipped] ? NSMaxY (frame) : NSHeight ([frameView bounds]) - NSMinY (frame)) + 2;
+    }
+  n = MIN (bottom, [rep pixelsHigh]);
+  memset (counts, 0, sizeof (counts));
+  for (y = 0; y < n; y++)
+    {
+      QuirkProbePixelAt (rep, x, y, rgb);
+      counts[rgb[0] + rgb[1] + rgb[2]]++;
+    }
+  for (y = 0; y < 766; y++)
+    if (counts[y] > counts[mode])
+      mode = y;
+  for (y = 0; y < n; y++)
+    {
+      QuirkProbePixelAt (rep, x, y, rgb);
+      if ((NSInteger)(rgb[0] + rgb[1] + rgb[2]) == mode && bg[0] + bg[1] + bg[2] == 0)
+        {
+          bg[0] = rgb[0]; bg[1] = rgb[1]; bg[2] = rgb[2];
+        }
+    }
+  /* Distances as channel sums of differences, from the modal colour. */
+  for (y = 0; y < n; y++)
+    {
+      NSInteger d;
+
+      QuirkProbePixelAt (rep, x, y, rgb);
+      d = labs ((long)rgb[0] - (long)bg[0]) + labs ((long)rgb[1] - (long)bg[1]) + labs ((long)rgb[2] - (long)bg[2]);
+      ownMax = MAX (ownMax, d);
+    }
+#define EDGE_DIST(c) (labs ((long)lround ([c redComponent] * 255) - (long)bg[0]) \
+  + labs ((long)lround ([c greenComponent] * 255) - (long)bg[1]) \
+  + labs ((long)lround ([c blueComponent] * 255) - (long)bg[2]))
+  fallbackDistance = EDGE_DIST (fallback);
+  paletteDistance = (palette != nil) ? EDGE_DIST (palette) : -1;
+#undef EDGE_DIST
+  detail = [NSString stringWithFormat: @"column x %ld, %ld rows: background #%02lx%02lx%02lx; the theme's own pixels at most %ld from it; GSTheme's fallback darkGray %ld; the theme's toolbarBorderColor %ld (a separating threshold %@)",
+    (long)x, (long)n, (unsigned long)bg[0], (unsigned long)bg[1], (unsigned long)bg[2], (long)ownMax,
+    (long)fallbackDistance, (long)paletteDistance,
+    (fallbackDistance >= ownMax + 30) ? [NSString stringWithFormat: @"exists, e.g. %ld", (long)((ownMax + fallbackDistance) / 2)] : @"does not exist"];
+  if (fallbackDistance >= ownMax + 30)
+    [self pass: @"toolbar-edge-fallback-control" detail: detail];
+  else
+    [self fail: @"toolbar-edge-fallback-control" detail: detail];
+}
+
 /* Moving the pointer over an image toolbar button shows the hover
    background. */
 - (void) checkToolbarHover
@@ -13328,6 +13398,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkMenuBar];
   [self checkMenuBarClick];
   [self checkToolbarEdges];
+  [self checkToolbarEdgeFallbackControl];
   [self checkToolbarHover];
   [self checkPopUpButton];
   [self checkPopUpClick];
