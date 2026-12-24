@@ -838,9 +838,13 @@ static char GnomeThemeDimRepairKey;
    repaired as usual. */
 static NSHashTable *GnomeThemeDimActive = NULL;
 /* A view drawn outside its window's pass (its own -display, or the frame
-   view's -displayIfNeeded): the outermost such call, so that the views it
-   draws inside it aren't counted again. */
-static NSUInteger GnomeThemeDimDirectDepth = 0;
+   view's -displayIfNeeded), per window, kept on the window: the outermost
+   such call's view, while it runs; what other views drawn inside it drew
+   (in the frame view's coordinates), repaired with it; and whether the
+   repair itself is drawing. */
+static char GnomeThemeDimDirectOuterKey;
+static char GnomeThemeDimDirectBatchKey;
+static char GnomeThemeDimDirectRepairingKey;
 
 - (void) _overrideNSWindowMethod_displayIfNeeded
 {
@@ -982,10 +986,23 @@ static NSUInteger GnomeThemeDimDirectDepth = 0;
 
 /* A view drawn outside its window's pass: its own -display or
    -displayRect:, or the frame view's -displayIfNeeded (libs-gui's
-   orderWindow: calls it). It draws without the dim over it; what it drew
-   is marked on the frame view, so the window's next ordinary display
-   draws it again under the dim, once. Drawing into another context (a
-   cache, printing) is left alone. */
+   orderWindow: calls it). It draws without the dim over it, so the frame
+   view is drawn again in what it drew, dim included, before the window
+   flushes: the window's flush is held from the start, so no frame with
+   the plain pixels reaches the screen. Views drawn inside it are repaired
+   with it: its own subviews (inside what it drew) and other views of the
+   window a drawRect: displays (added to the batch). Another window's draw
+   from inside this one is that window's own. The caller's own flush hold,
+   if any, is kept: only ours is released, and the flush goes through
+   -flushWindowIfNeeded. Drawing into another context (a cache, printing)
+   is left alone. */
+static NSRect
+GnomeThemeDimDrawnRect (NSView *view, NSRect rect, NSView *frameView)
+{
+  return NSIntersectionRect ([frameView convertRect: NSIntersectionRect (rect, [view visibleRect]) fromView: view],
+                             [frameView bounds]);
+}
+
 - (void) _overrideNSViewMethod_displayRectIgnoringOpacity: (NSRect)rect
 						inContext: (NSGraphicsContext *)context
 {
@@ -994,14 +1011,16 @@ static NSUInteger GnomeThemeDimDirectDepth = 0;
   NSView *view = (NSView *)self;
   NSWindow *window;
   NSView *frameView;
+  NSView *outer;
   GnomeThemeDialogOverlay *overlay;
-  NSRect drawn;
+  BOOL repairable;
+  NSRect batch;
 
   if (originalIMP == NULL)
     {
       return;
     }
-  window = (GnomeThemeDimDirectDepth == 0) ? [view window] : nil;
+  window = [view window];
   if (window == nil
     || (GnomeThemeDimActive != NULL && NSHashGet (GnomeThemeDimActive, window) != NULL)
     || (context != nil && context != [window graphicsContext]))
@@ -1009,45 +1028,92 @@ static NSUInteger GnomeThemeDimDirectDepth = 0;
       originalIMP (self, _cmd, rect, context);
       return;
     }
-  /* From here, on a window with a dim, this is the outermost draw outside
-     its pass, even when it isn't one to repair (the frame view itself, as
-     -[NSWindow display] draws it, dim included): the views it draws are
-     inside it. */
   frameView = [[window contentView] superview];
+  outer = [objc_getAssociatedObject (window, &GnomeThemeDimDirectOuterKey) nonretainedObjectValue];
+  if (outer != nil)
+    {
+      /* Inside this window's outermost direct draw. */
+      originalIMP (self, _cmd, rect, context);
+      if (frameView != nil && view != frameView && [view isDescendantOf: frameView]
+        && [view isDescendantOf: outer] == NO)
+        {
+          NSRect drawn = GnomeThemeDimDrawnRect (view, rect, frameView);
+
+          if (NSIsEmptyRect (drawn))
+            {
+              return;
+            }
+          if (objc_getAssociatedObject (window, &GnomeThemeDimDirectRepairingKey) != nil)
+            {
+              /* Drawn by the repair's own drawRect: calls, outside it:
+                 the next ordinary pass, once. */
+              [frameView setNeedsDisplayInRect: drawn];
+              return;
+            }
+          batch = [objc_getAssociatedObject (window, &GnomeThemeDimDirectBatchKey) rectValue];
+          batch = NSIsEmptyRect (batch) ? drawn : NSUnionRect (batch, drawn);
+          objc_setAssociatedObject (window, &GnomeThemeDimDirectBatchKey,
+                                    [NSValue valueWithRect: batch], OBJC_ASSOCIATION_RETAIN);
+        }
+      return;
+    }
   overlay = (frameView != nil) ? GnomeThemeDialogOverlayOf (window) : nil;
   if (overlay == nil)
     {
-      /* No dim on this window: nothing to repair, and no reason to hide
-	 another window's draws started from inside this one. */
+      /* No dim on this window: nothing to repair. */
       originalIMP (self, _cmd, rect, context);
       return;
     }
-  if (view == frameView || [view isDescendantOf: frameView] == NO || [view isDescendantOf: overlay])
-    {
-      overlay = nil;
-    }
-  GnomeThemeDimDirectDepth++;
+  /* The outermost draw outside the pass on a window with a dim, even when
+     it isn't one to repair (the frame view itself, as -[NSWindow display]
+     draws it, dim included): the views it draws are inside it. */
+  repairable = (view != frameView && [view isDescendantOf: frameView] && [view isDescendantOf: overlay] == NO);
+  RETAIN (window);
+  RETAIN (frameView);
+  [window disableFlushWindow];
+  objc_setAssociatedObject (window, &GnomeThemeDimDirectOuterKey,
+                            [NSValue valueWithNonretainedObject: view], OBJC_ASSOCIATION_RETAIN);
   NS_DURING
     {
       originalIMP (self, _cmd, rect, context);
+      batch = [objc_getAssociatedObject (window, &GnomeThemeDimDirectBatchKey) rectValue];
+      objc_setAssociatedObject (window, &GnomeThemeDimDirectBatchKey, nil, OBJC_ASSOCIATION_RETAIN);
+      if (repairable)
+        {
+          NSRect drawn = GnomeThemeDimDrawnRect (view, rect, frameView);
+
+          batch = NSIsEmptyRect (batch) ? drawn : NSUnionRect (batch, drawn);
+        }
+      /* The dim may have gone while it drew (the dialog ended): asked
+         again. The repair draws the frame view, which is the outer view
+         now, so its subviews aren't counted again. */
+      if (NSIsEmptyRect (batch) == NO && GnomeThemeDialogOverlayOf (window) != nil
+        && [frameView window] == window)
+        {
+          objc_setAssociatedObject (window, &GnomeThemeDimDirectOuterKey,
+                                    [NSValue valueWithNonretainedObject: frameView], OBJC_ASSOCIATION_RETAIN);
+          objc_setAssociatedObject (window, &GnomeThemeDimDirectRepairingKey,
+                                    [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN);
+          [frameView displayRectIgnoringOpacity: batch inContext: context];
+        }
     }
   NS_HANDLER
     {
-      GnomeThemeDimDirectDepth--;
+      objc_setAssociatedObject (window, &GnomeThemeDimDirectOuterKey, nil, OBJC_ASSOCIATION_RETAIN);
+      objc_setAssociatedObject (window, &GnomeThemeDimDirectBatchKey, nil, OBJC_ASSOCIATION_RETAIN);
+      objc_setAssociatedObject (window, &GnomeThemeDimDirectRepairingKey, nil, OBJC_ASSOCIATION_RETAIN);
+      [window enableFlushWindow];
+      AUTORELEASE (frameView);
+      AUTORELEASE (window);
       [localException raise];
     }
   NS_ENDHANDLER
-  GnomeThemeDimDirectDepth--;
-  if (overlay == nil)
-    {
-      return;
-    }
-  drawn = NSIntersectionRect ([frameView convertRect: NSIntersectionRect (rect, [view visibleRect]) fromView: view],
-			      [frameView bounds]);
-  if (NSIsEmptyRect (drawn) == NO)
-    {
-      [frameView setNeedsDisplayInRect: drawn];
-    }
+  objc_setAssociatedObject (window, &GnomeThemeDimDirectOuterKey, nil, OBJC_ASSOCIATION_RETAIN);
+  objc_setAssociatedObject (window, &GnomeThemeDimDirectRepairingKey, nil, OBJC_ASSOCIATION_RETAIN);
+  [window enableFlushWindow];
+  [window flushWindowIfNeeded];
+  RELEASE (frameView);
+  RELEASE (window);
 }
 @end
 
