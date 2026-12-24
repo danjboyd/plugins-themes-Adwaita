@@ -2176,6 +2176,39 @@ GnomeThemePopUpItemCanBeChosen (NSMenuItem *item)
     && ([item respondsToSelector: @selector(isHidden)] == NO || [(id)item isHidden] == NO);
 }
 
+/* YES when the key window's first responder is a pop-up button whose menu
+   is open and the key is one the open menu handles itself. */
+static BOOL
+GnomeThemeOpenPopUpTakesKey (NSWindow *window, NSEvent *event)
+{
+  NSResponder *responder = [window firstResponder];
+  NSString *characters;
+  unichar character;
+
+  if (window == nil || [window isKeyWindow] == NO
+      || [responder isKindOfClass: [NSPopUpButton class]] == NO
+      || [(NSPopUpButton *)responder isEnabled] == NO)
+    {
+      return NO;
+    }
+  if ([[[[(NSPopUpButton *)responder menu] menuRepresentation] window] isVisible] == NO)
+    {
+      return NO;
+    }
+  if (([event modifierFlags] & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask)) != 0)
+    {
+      return NO;
+    }
+  characters = [event characters];
+  if ([characters length] != 1)
+    {
+      return NO;
+    }
+  character = [characters characterAtIndex: 0];
+  return character == NSCarriageReturnCharacter || character == NSNewlineCharacter
+    || character == NSEnterCharacter || character == '\e';
+}
+
 @implementation GnomeTheme (Controls)
 
 - (void) _overrideNSApplicationMethod_sendEvent: (NSEvent *)event
@@ -2209,6 +2242,15 @@ GnomeThemePopUpItemCanBeChosen (NSMenuItem *item)
       objc_setAssociatedObject (window, &GnomeThemeFocusVisibleKey,
                                 [NSNumber numberWithBool: visible], OBJC_ASSOCIATION_RETAIN);
       GnomeThemeRedisplayFocusedView (window);
+    }
+  /* Return, Enter and Escape in a pop-up opened from the keyboard belong to
+     it: they choose the highlighted item or close the menu, as in GTK. The
+     key equivalent pass would give them to the window's default or Cancel
+     button first, which then acts while the menu stays open. */
+  if ([event type] == NSKeyDown && GnomeThemeOpenPopUpTakesKey (window, event))
+    {
+      [[window firstResponder] keyDown: event];
+      return;
     }
   /* F10, on its own, opens the primary menu (GNOME's apps), but the app's
      own F10 comes first: libs-gui's key-down order, with ☰ between the key
