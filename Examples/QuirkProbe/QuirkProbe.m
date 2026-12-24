@@ -2381,7 +2381,9 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
 - (NSString *) dlgCornerOf: (NSPanel *)panel over: (NSWindow *)parent stale: (BOOL *)stale
 {
   NSView *frameView = [[parent contentView] superview];
-  NSImage *pattern = [[panel backgroundColor] patternImage];
+  NSColor *background = [panel backgroundColor];
+  /* A plain colour raises on -patternImage: no read-back at all. */
+  NSImage *pattern = [[background colorSpaceName] isEqualToString: NSPatternColorSpace] ? [background patternImage] : nil;
   NSBitmapImageRep *rep = (pattern != nil) ? (NSBitmapImageRep *)[[pattern representations] objectAtIndex: 0] : nil;
   NSPoint at = [frameView convertPoint: [parent convertScreenToBase:
     NSMakePoint (NSMinX ([panel frame]) + 1, NSMaxY ([panel frame]) - 2)] fromView: nil];
@@ -2389,6 +2391,8 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
   NSColor *corner = [rep isKindOfClass: [NSBitmapImageRep class]] ? [rep colorAtX: 1 y: 1] : nil;
 
   *stale = (corner == nil || DlgRedrawNear (corner, under) == NO);
+  if (pattern == nil)
+    return [NSString stringWithFormat: @"no read-back (plain %@) over %@", DlgRedrawHex (background), DlgRedrawHex (under)];
   return [NSString stringWithFormat: @"corner %@ over %@", DlgRedrawHex (corner), DlgRedrawHex (under)];
 }
 
@@ -2529,7 +2533,7 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
   NSView *frameView;
   NSPanel *panel;
   NSPoint atTile;
-  NSUInteger i;
+  NSUInteger i, draws;
 
   tile->_fill = RETAIN (red);
   [[parent contentView] addSubview: tile];
@@ -2561,8 +2565,14 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
       now = DlgRedrawRead (parent, atTile);
       [self dlgSameCycles: 2];
       later = DlgRedrawRead (parent, atTile);
-      [seen addObject: [NSString stringWithFormat: @"%@: right after %@, after 2 cycles %@ (dimmed is %@)",
-        name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill))]];
+      draws = tile->_draws;
+      [self dlgSameCycles: 3];
+      [seen addObject: [NSString stringWithFormat: @"%@: right after %@, after 2 cycles %@ (dimmed is %@), then +%lu draws in 3 cycles",
+        name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill)),
+        (unsigned long)(tile->_draws - draws)]];
+      if (tile->_draws != draws)
+        [bad addObject: [NSString stringWithFormat: @"%@: not quiet, +%lu draws in 3 cycles with nothing dirtied",
+          name, (unsigned long)(tile->_draws - draws)]];
       if (DlgRedrawNear (later, DlgRedrawDimmed (fill)) == NO)
         [bad addObject: [NSString stringWithFormat: @"%@: still %@ after 2 cycles, wanted %@",
           name, DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill))]];
