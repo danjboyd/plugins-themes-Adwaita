@@ -92,6 +92,8 @@ void GnomeThemeSystemFontsDidChange(void);
    shadow (GnomeThemeSheets.m). */
 void GnomeThemeSheetsStart(void);
 void GnomeThemeSheetsStop(void);
+/* Dialog panels read their corners again after a settings change. */
+void GnomeThemeSheetsDesktopSettingsChanged(void);
 /* A sheet's outline: square at the top, where it meets its window's bar,
    rounded at the bottom. */
 NSBezierPath *GnomeThemeSheetOutline(NSRect rect, CGFloat radius);

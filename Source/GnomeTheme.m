@@ -476,6 +476,8 @@ GnomeThemeTruncatedTitle(NSString *title, NSDictionary *attributes, CGFloat widt
       [[[window contentView] superview] setNeedsDisplay: YES];
       [window setViewsNeedDisplay: YES];
     }
+  /* Last: it reads back what the windows now draw. */
+  GnomeThemeSheetsDesktopSettingsChanged ();
 }
 
 /* Settings that apply to open windows, changed by the app or the user

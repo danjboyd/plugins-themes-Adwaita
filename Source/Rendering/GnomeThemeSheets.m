@@ -1091,6 +1091,32 @@ GnomeThemeSheetsStart (void)
 	       object: nil];
 }
 
+/* GNOME's settings changed (a dark switch, high contrast, the accent):
+   the dim is drawn live, but a dialog panel's corners hold what the
+   window showed when they were read (#2392 R1). Read again, every panel
+   of every dimmed window, once the theme has reloaded its palette and
+   marked the windows: called last from -desktopSettingsDidChange:, not
+   from an observer of its notification, which could run first. The
+   read-back draws the window before reading. */
+void
+GnomeThemeSheetsDesktopSettingsChanged (void)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      GnomeThemeDialogOverlay *overlay = GnomeThemeDialogOverlayOf (window);
+
+      if (overlay != nil && [overlay->_panels count] > 0)
+	{
+	  [overlay setNeedsDisplay: YES];
+	  [[[window contentView] superview] setNeedsDisplay: YES];
+	  GnomeThemeDialogPanelTakeDimAll (overlay);
+	}
+    }
+}
+
 void
 GnomeThemeSheetsStop (void)
 {
