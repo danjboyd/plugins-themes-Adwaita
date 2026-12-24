@@ -2164,6 +2164,18 @@ GnomeThemeDrawTabLabel(NSString *label,
   [label drawInRect: labelRect withAttributes: attributes];
 }
 
+/* libs-gui's, private: brings a row of a long menu into view. */
+@protocol GnomeThemeMenuViewScrolling
+- (void) _scrollItemToVisible: (NSInteger)index;
+@end
+
+static BOOL
+GnomeThemePopUpItemCanBeChosen (NSMenuItem *item)
+{
+  return item != nil && [item isSeparatorItem] == NO && [item isEnabled]
+    && ([item respondsToSelector: @selector(isHidden)] == NO || [(id)item isHidden] == NO);
+}
+
 @implementation GnomeTheme (Controls)
 
 - (void) _overrideNSApplicationMethod_sendEvent: (NSEvent *)event
@@ -5719,6 +5731,53 @@ GnomeThemeIsPopUpArrowImage(NSPopUpButtonCell *cell, NSImage *image)
    NSMenuView draws items' images in the open menu, so GNUstep's nibble
    showed at the right of the selected row, and stayed on rows selected
    earlier (#67). */
+/* Up and Down in an open pop-up step over what can't be chosen: a
+   disabled item, a separator or a hidden item, as GTK's do. libs-gui steps
+   by one, and the theme draws no current row on those, so the keyboard's
+   place vanished until the next key, and Return there did nothing. With
+   nothing to step to, the highlight stays. Everything else, and a closed
+   pop-up, is libs-gui's. */
+- (void) _overrideNSPopUpButtonMethod_keyDown: (NSEvent *)event
+{
+  typedef void (*KeyDownIMP)(id, SEL, NSEvent *);
+  KeyDownIMP originalIMP = (KeyDownIMP)GnomeThemeOriginalMethod (_cmd, self, [NSPopUpButton class]);
+  NSPopUpButton *popUp = (NSPopUpButton *)self;
+  NSString *characters = [event characters];
+  unichar key = ([characters length] > 0) ? [characters characterAtIndex: 0] : 0;
+  NSMenuView *menuView = [[popUp menu] menuRepresentation];
+
+  if ((key == NSUpArrowFunctionKey || key == NSDownArrowFunctionKey)
+    && [popUp isEnabled] && [[menuView window] isVisible]
+    && [menuView isKindOfClass: [NSMenuView class]])
+    {
+      NSInteger count = [popUp numberOfItems];
+      NSInteger step = (key == NSDownArrowFunctionKey) ? 1 : -1;
+      NSInteger index = [menuView highlightedItemIndex];
+
+      if (index < 0)
+        {
+          index = (step > 0) ? -1 : count;
+        }
+      for (index += step; index >= 0 && index < count; index += step)
+        {
+          if (GnomeThemePopUpItemCanBeChosen ([popUp itemAtIndex: index]))
+            {
+              [menuView setHighlightedItemIndex: index];
+              if ([menuView respondsToSelector: @selector(_scrollItemToVisible:)])
+                {
+                  [(id<GnomeThemeMenuViewScrolling>)menuView _scrollItemToVisible: index];
+                }
+              break;
+            }
+        }
+      return;
+    }
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, event);
+    }
+}
+
 - (NSImage *) _overrideNSPopUpButtonCellMethod__currentArrowImage
 {
   return nil;
