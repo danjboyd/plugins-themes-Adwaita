@@ -6194,6 +6194,102 @@ QuirkProbeDispatchQueued (void)
   [window orderOut: nil];
 }
 
+/* Overnight #653 (F-M1): arrows in an open pop-up skip what can't be
+   chosen (a disabled item, a separator), as GTK does, so the keyboard's
+   row is never one drawn as nothing. */
+static NSString *
+QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger reference)
+{
+  NSBitmapImageRep *rep;
+  NSRect row, ref;
+  NSUInteger here[3], there[3];
+  NSInteger y, yRef;
+
+  if (index < 0 || index >= [[menuView menu] numberOfItems])
+    return @"none";
+  [menuView display];
+  rep = QuirkProbeRender (menuView);
+  row = [menuView rectOfItemAtIndex: index];
+  ref = [menuView rectOfItemAtIndex: reference];
+  y = [menuView isFlipped] ? (NSInteger)NSMidY (row) : (NSInteger)(NSHeight ([menuView bounds]) - NSMidY (row));
+  yRef = [menuView isFlipped] ? (NSInteger)NSMidY (ref) : (NSInteger)(NSHeight ([menuView bounds]) - NSMidY (ref));
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (row) + 6, y, here);
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (ref) + 6, yRef, there);
+  return (here[0] != there[0] || here[1] != there[1] || here[2] != there[2]) ? @"filled" : @"plain";
+}
+
+- (void) checkPopUpKeys
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Keys"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSMenuView *menuView;
+  NSMutableArray *steps = [NSMutableArray array];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+  NSArray *keys;
+  NSEnumerator *e;
+  NSString *key;
+  BOOL invisible = NO, unusable = NO;
+  NSInteger index;
+
+  [popUp setAutoenablesItems: NO];
+  [popUp addItemsWithTitles: [NSArray arrayWithObjects: @"Alpha", @"Bravo", @"Delta", @"Echo", nil]];
+  [[popUp itemAtIndex: 1] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 2];
+  [[popUp itemAtIndex: 4] setEnabled: NO];   /* Echo, last */
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  /* Opened by Space, as a user would; no tracking loop runs. */
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @" "
+                charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+  menuView = [[popUp menu] menuRepresentation];
+  if ([[menuView window] isVisible] == NO)
+    {
+      [self skip: @"popup-keys-skip-unusable" detail: @"Space didn't open the pop-up"];
+      [window orderOut: nil];
+      return;
+    }
+  /* Anchored on Alpha, whatever an earlier open left (F-M4). */
+  [menuView setHighlightedItemIndex: 0];
+  [steps addObject: [NSString stringWithFormat: @"open 0 %@", QuirkProbePopUpRowState (menuView, 0, 3)]];
+  keys = [NSArray arrayWithObjects: down, down, down, up, nil];
+  e = [keys objectEnumerator];
+  while ((key = [e nextObject]) != nil)
+    {
+      NSMenuItem *item;
+      NSString *state;
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: key
+                    charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]];
+      index = [menuView highlightedItemIndex];
+      item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+      state = QuirkProbePopUpRowState (menuView, index, index == 0 ? 3 : 0);
+      if (item == nil || [item isSeparatorItem] || [item isEnabled] == NO)
+        unusable = YES;
+      if ([state isEqualToString: @"filled"] == NO)
+        invisible = YES;
+      [steps addObject: [NSString stringWithFormat: @"%@ %ld %@", key == down ? @"Down" : @"Up", (long)index, state]];
+    }
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @"\e"
+                charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want Down 3, 3, 3, Up 0, each filled); closed by Escape: %@",
+      [steps componentsJoinedByString: @"; "], [[menuView window] isVisible] ? @"no" : @"yes"];
+
+    if (unusable || invisible || [[menuView window] isVisible])
+      [self fail: @"popup-keys-skip-unusable" detail: detail];
+    else
+      [self pass: @"popup-keys-skip-unusable" detail: detail];
+  }
+  [window orderOut: nil];
+}
+
 /* With -GnomeThemeMenuStyle primary: a window without a toolbar shows a
    slim bar holding ☰; a window with one shows ☰ at the toolbar's end and no
    menu bar; clicking ☰ shows the main menu vertically under it. */
@@ -11243,6 +11339,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
 
 - (void) checkFirstWindows: (NSTimer *)timer
 {
+  /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
+    {
+      [self checkPopUpKeys];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly menu-keys: keys and the ☰ menu (with -GnomeThemeMenuStyle primary). */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-keys"])
     {
