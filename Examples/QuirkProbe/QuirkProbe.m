@@ -5921,6 +5921,240 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
   [NSApp postEvent: up atStart: NO];
 }
 
+/* Overnight #653: keys and the ☰ menu (#2417 K1, K2, A1, and F10). A
+   window of its own with a text field holding the keys and ☰. */
+static BOOL QuirkProbeKeysMenuSeen = NO;
+static NSInteger QuirkProbeKeysWindowNumber = 0;
+
+static void
+QuirkProbePostKey (NSString *characters, unsigned short keyCode)
+{
+  [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                    timestamp: 0 windowNumber: QuirkProbeKeysWindowNumber context: nil
+                                   characters: characters charactersIgnoringModifiers: characters
+                                    isARepeat: NO keyCode: keyCode]
+           atStart: NO];
+}
+
+static BOOL
+QuirkProbeVerticalMenuShowing (void)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO)
+        return YES;
+    }
+  return NO;
+}
+
+/* In the tracking loop: what's showing, then keys. */
+- (void) keysDownThenEscape: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) keysLetterThenEscape: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey (@"x", 53);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) keysEscapeOnly: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+/* If keys didn't close the menu: a click on the window, clear of the
+   menu, as a user would (a windowless release can be taken for the
+   theme's spare one). Repeats until tracking ends. */
+- (void) keysCloseByClick: (NSTimer *)timer
+{
+  NSPoint point = NSMakePoint (5, 5);
+
+  QuirkProbeEscapeNeededClick = YES;
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: QuirkProbeKeysWindowNumber context: nil eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: QuirkProbeKeysWindowNumber context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+/* As the application's loop would after tracking: what was left queued
+   goes out. */
+static void
+QuirkProbeDispatchQueued (void)
+{
+  NSEvent *event;
+  int n = 0;
+
+  while (n++ < 50 && (event = [NSApp nextEventMatchingMask: NSAnyEventMask untilDate: [NSDate distantPast]
+                                                  inMode: NSDefaultRunLoopMode dequeue: YES]) != nil)
+    {
+      [NSApp sendEvent: event];
+    }
+}
+
+/* Opens ☰ with a click; `selector` runs 0.3 s into tracking; a click at
+   1.5 s closes it if nothing else did. Returns whether the click was
+   needed. */
+- (BOOL) keysOpenMenuOf: (NSView *)button in: (NSWindow *)window then: (SEL)selector
+{
+  NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+  NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+  NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                  windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1];
+  NSTimer *step, *fallback;
+
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  QuirkProbeEscapeNeededClick = NO;
+  QuirkProbeKeysMenuSeen = NO;
+  step = [self after: 0.3 perform: selector mode: NSEventTrackingRunLoopMode];
+  fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                   userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [button mouseDown: click];
+  [fallback invalidate];
+  [step invalidate];
+  return QuirkProbeEscapeNeededClick;
+}
+
+- (void) checkMenuKeys
+{
+  NSWindow *window;
+  NSTextField *field;
+  NSView *button;
+  BOOL needed;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-keys" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu Keys"];
+  field = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (20, 20, 200, 26)]);
+  [[window contentView] addSubview: field];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [self skip: @"menu-keys" detail: @"no ☰ in the window"];
+      [window orderOut: nil];
+      return;
+    }
+  QuirkProbeDropStaleKeys ();
+
+  /* Positive control: Escape alone closes it. */
+  [window makeFirstResponder: field];
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysEscapeOnly:)];
+  QuirkProbeDispatchQueued ();
+  if (QuirkProbeKeysMenuSeen == NO)
+    [self fail: @"menu-escape-alone" detail: @"no menu showing 0.3 s into tracking"];
+  else if (needed)
+    [self fail: @"menu-escape-alone" detail: @"Escape alone didn't close it (closed by a click)"];
+  else
+    [self pass: @"menu-escape-alone" detail: @"Escape closed it"];
+
+  /* K1: Down, then Escape. */
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysDownThenEscape:)];
+  QuirkProbeDispatchQueued ();
+  if (QuirkProbeKeysMenuSeen == NO)
+    [self fail: @"menu-escape-after-key" detail: @"no menu showing 0.3 s into tracking"];
+  else if (needed)
+    [self fail: @"menu-escape-after-key" detail: @"Down, then Escape: still open (closed by a click)"];
+  else
+    [self pass: @"menu-escape-after-key" detail: @"Down, then Escape: closed"];
+
+  /* K2: a letter typed into the open menu doesn't reach the field after. */
+  [window makeFirstResponder: field];
+  [field setStringValue: @""];
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysLetterThenEscape:)];
+  QuirkProbeDispatchQueued ();
+  {
+    NSText *editor = [window fieldEditor: NO forObject: field];
+    NSString *text = ([window firstResponder] == editor && editor != nil) ? [editor string] : [field stringValue];
+    NSString *detail = [NSString stringWithFormat: @"x, then Escape (%@); the field has \"%@\" after",
+      needed ? @"closed by a click" : @"closed", text];
+
+    if ([text rangeOfString: @"x"].location != NSNotFound)
+      [self fail: @"menu-keys-stay-in-menu" detail: detail];
+    else
+      [self pass: @"menu-keys-stay-in-menu" detail: detail];
+  }
+
+  /* A1: ☰ takes the keys, and Space opens it. */
+  {
+    BOOL took = [window makeFirstResponder: button];
+    NSString *chars = @" ";
+    NSTimer *step, *fallback;
+    NSString *detail;
+
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    if (took)
+      {
+        [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                          timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                         characters: chars charactersIgnoringModifiers: chars
+                                          isARepeat: NO keyCode: 65]];
+      }
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDropStaleKeys ();
+    detail = [NSString stringWithFormat: @"makeFirstResponder: %@ (accepts: %@); Space: %@",
+      took ? @"YES" : @"NO", [button acceptsFirstResponder] ? @"YES" : @"NO",
+      took ? (QuirkProbeKeysMenuSeen ? @"menu shown" : @"no menu") : @"not sent"];
+    if (took && QuirkProbeKeysMenuSeen)
+      [self pass: @"menu-button-keyboard" detail: detail];
+    else
+      [self fail: @"menu-button-keyboard" detail: detail];
+  }
+
+  /* F10 opens the primary menu, as in GNOME apps, from the field. */
+  {
+    NSString *f10 = [NSString stringWithFormat: @"%C", (unichar)NSF10FunctionKey];
+    NSTimer *step, *fallback;
+
+    [window makeFirstResponder: field];
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: NSFunctionKeyMask
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                     characters: f10 charactersIgnoringModifiers: f10
+                                      isARepeat: NO keyCode: 76]];
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDropStaleKeys ();
+    if (QuirkProbeKeysMenuSeen)
+      [self pass: @"menu-f10-opens" detail: [NSString stringWithFormat: @"F10: menu shown; %@",
+        QuirkProbeEscapeNeededClick ? @"Escape didn't close it" : @"Escape closed it"]];
+    else
+      [self fail: @"menu-f10-opens" detail: @"F10 from the field: no menu"];
+  }
+  [window orderOut: nil];
+}
+
 /* With -GnomeThemeMenuStyle primary: a window without a toolbar shows a
    slim bar holding ☰; a window with one shows ☰ at the toolbar's end and no
    menu bar; clicking ☰ shows the main menu vertically under it. */
@@ -6024,8 +6258,8 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
     QuirkProbeEscapeNeededClick = NO;
     QuirkProbeEscapePressed = NO;
     escape = [self after: 0.3 perform: @selector(pressEscape:) mode: NSEventTrackingRunLoopMode];
-    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(closeMenuAfterEscape:)
-                                     userInfo: nil repeats: NO];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
     [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
     [barButton mouseDown: click];
     [fallback invalidate];
@@ -10970,6 +11204,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
 
 - (void) checkFirstWindows: (NSTimer *)timer
 {
+  /* -ProbeOnly menu-keys: keys and the ☰ menu (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-keys"])
+    {
+      [self checkMenuKeys];
+      [self finish];
+      return;
+    }
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"file-chooser"])
     {
       [self checkFileChooser];
