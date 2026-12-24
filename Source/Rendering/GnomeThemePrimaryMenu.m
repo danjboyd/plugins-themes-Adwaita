@@ -186,22 +186,173 @@ GnomeThemeEndMenuTracking(NSMenu *menu, NSTimeInterval timestamp)
   GnomeThemeSpareSession = GnomeThemeTrackingSession;
 }
 
-/* Escape closes a menu, as it closes GNOME's popovers. GNUstep's menu
-   tracking ignores keys, so a timer in the tracking mode takes them: every
-   key pressed while a menu is open is the menu's, as in a GNOME popover.
-   Escape closes it, wherever it is among them; the others are dropped,
-   rather than reach the window after the menu closes (typed text in a
-   field, Return on the default button, a shortcut run late). */
+/* Keyboard navigation in an open menu, as in a GNOME popover (F-M3).
+   GNUstep's menu tracking ignores keys, so a timer in the tracking mode
+   takes them: every key pressed while a menu is open is the menu's.
+   - Up and Down move between the items that can be chosen (not disabled,
+     hidden or separators), wrapping at the ends;
+   - Right or Return on a submenu's item opens it, at its first item;
+     Left closes it again;
+   - Return on any other item closes the menu and then runs that item,
+     once, with the responder chain the menu was opened from;
+   - Escape closes the whole menu and runs nothing;
+   - anything else is dropped, rather than reach the window after the menu
+     closes (typed text in a field, Return on the default button, a
+     shortcut run late).
+   The pointer takes the highlight back only when it moves: see
+   GnomeThemeKeyNavActive. The menu bar itself keeps to Escape. */
+static NSMenuView *GnomeThemeTrackingRootView;
+/* YES from a navigation key until the pointer moves; the pointer's place
+   at that key. */
+static BOOL GnomeThemeKeyNavActive = NO;
+static NSPoint GnomeThemeKeyNavPointer;
+/* The submenu the keys opened, and the item Return chose. */
+static NSMenu *GnomeThemeKeyOpenedMenu = nil;
+static NSMenuItem *GnomeThemeKeyChosenItem = nil;
+
+static BOOL
+GnomeThemeMenuItemCanBeChosen (NSMenuItem *item)
+{
+  return item != nil && [item isSeparatorItem] == NO && [item isEnabled]
+    && ([item respondsToSelector: @selector(isHidden)] == NO || [(id)item isHidden] == NO);
+}
+
+/* The next item that can be chosen from `index` in `step` direction,
+   wrapping; -1 from nothing. -1 when there is none. */
+static NSInteger
+GnomeThemeMenuNextIndex (NSMenu *menu, NSInteger index, NSInteger step)
+{
+  NSInteger count = [menu numberOfItems];
+  NSInteger n, i;
+
+  if (count == 0)
+    return -1;
+  i = (index < 0) ? (step > 0 ? -1 : count) : index;
+  for (n = 0; n < count; n++)
+    {
+      i = (i + step + count) % count;
+      if (GnomeThemeMenuItemCanBeChosen ((NSMenuItem *)[menu itemAtIndex: i]))
+        return i;
+    }
+  return -1;
+}
+
+/* The menu the keys act on: the deepest open one that has a highlighted
+   item or that the keys opened. */
+static NSMenu *
+GnomeThemeKeyMenu (NSMenu *root)
+{
+  NSMenu *active = root;
+  NSMenu *menu = [root attachedMenu];
+
+  while (menu != nil && [[[menu menuRepresentation] window] isVisible])
+    {
+      if (menu == GnomeThemeKeyOpenedMenu || [[menu menuRepresentation] highlightedItemIndex] >= 0)
+        active = menu;
+      menu = [menu attachedMenu];
+    }
+  return active;
+}
+
+static void
+GnomeThemeMenuHighlight (NSMenu *menu, NSInteger index)
+{
+  NSMenuView *view = [menu menuRepresentation];
+
+  if ([menu attachedMenu] != nil)
+    [view detachSubmenu];
+  [view setHighlightedItemIndex: index];
+}
+
+/* Handles one key pressed while `root` is tracked. YES when it ended
+   tracking. */
+static BOOL
+GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
+{
+  NSString *characters = [key charactersIgnoringModifiers];
+  unichar c = [characters length] == 1 ? [characters characterAtIndex: 0] : 0;
+  NSMenu *menu;
+  NSMenuView *view;
+  NSInteger index;
+  NSMenuItem *item;
+
+  if (c == 0x1b)
+    {
+      GnomeThemeEndMenuTracking (root, [key timestamp]);
+      return YES;
+    }
+  if ([key type] != NSKeyDown
+    || ([key modifierFlags] & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask)) != 0)
+    return NO;
+  menu = GnomeThemeKeyMenu (root);
+  view = [menu menuRepresentation];
+  if ([view isHorizontal])
+    return NO;
+  index = [view highlightedItemIndex];
+  item = (index >= 0 && index < [menu numberOfItems]) ? (NSMenuItem *)[menu itemAtIndex: index] : nil;
+  switch (c)
+    {
+      case NSDownArrowFunctionKey:
+      case NSUpArrowFunctionKey:
+        {
+          NSInteger next = GnomeThemeMenuNextIndex (menu, index, c == NSDownArrowFunctionKey ? 1 : -1);
+
+          if (next >= 0)
+            GnomeThemeMenuHighlight (menu, next);
+          if (GnomeThemeKeyOpenedMenu != nil && [GnomeThemeKeyOpenedMenu supermenu] == menu)
+            GnomeThemeKeyOpenedMenu = nil;
+          break;
+        }
+      case NSRightArrowFunctionKey:
+      case NSCarriageReturnCharacter:
+      case NSEnterCharacter:
+      case NSNewlineCharacter:
+        if (GnomeThemeMenuItemCanBeChosen (item) && [item hasSubmenu])
+          {
+            NSMenu *submenu = [item submenu];
+
+            if ([menu attachedMenu] != submenu || [[[submenu menuRepresentation] window] isVisible] == NO)
+              [view attachSubmenuForItemAtIndex: index];
+            [[submenu menuRepresentation] setHighlightedItemIndex: GnomeThemeMenuNextIndex (submenu, -1, 1)];
+            GnomeThemeKeyOpenedMenu = submenu;
+          }
+        else if (c != NSRightArrowFunctionKey && GnomeThemeMenuItemCanBeChosen (item))
+          {
+            ASSIGN (GnomeThemeKeyChosenItem, item);
+            GnomeThemeEndMenuTracking (root, [key timestamp]);
+            return YES;
+          }
+        break;
+      case NSLeftArrowFunctionKey:
+        if (menu != root && [menu supermenu] != nil)
+          {
+            NSMenu *parent = [menu supermenu];
+            NSInteger owner = [parent indexOfItemWithSubmenu: menu];
+
+            /* Detaching clears the parent's highlight: its row keeps it. */
+            [[parent menuRepresentation] detachSubmenu];
+            [[parent menuRepresentation] setHighlightedItemIndex: owner];
+            GnomeThemeKeyOpenedMenu = (parent == root) ? nil : parent;
+          }
+        break;
+      default:
+        return NO;
+    }
+  GnomeThemeKeyNavActive = YES;
+  GnomeThemeKeyNavPointer = [NSEvent mouseLocation];
+  return NO;
+}
+
 @interface GnomeThemeMenuEscape : NSObject
 + (void) closeMenuOnEscape: (NSTimer *)timer;
++ (void) runChosenItem: (NSMenuItem *)item;
 @end
 
 @implementation GnomeThemeMenuEscape
 
 + (void) closeMenuOnEscape: (NSTimer *)timer
 {
-  NSString *escape = [NSString stringWithFormat: @"%C", (unichar)0x1b];
-  NSMenu *menu = [timer userInfo];
+  NSMenu *root = (GnomeThemeTrackingRootView != nil) ? [GnomeThemeTrackingRootView menu] : [timer userInfo];
   NSEvent *key;
 
   while ((key = [NSApp nextEventMatchingMask: NSKeyDownMask | NSKeyUpMask
@@ -209,13 +360,22 @@ GnomeThemeEndMenuTracking(NSMenu *menu, NSTimeInterval timestamp)
                                       inMode: NSEventTrackingRunLoopMode
                                      dequeue: YES]) != nil)
     {
-      if ([key type] == NSKeyDown && [[key charactersIgnoringModifiers] isEqualToString: escape])
+      if (GnomeThemeMenuDismissed == NO && GnomeThemeMenuKey (root, key))
         {
-          GnomeThemeEndMenuTracking (menu, [key timestamp]);
           [timer invalidate];
           return;
         }
     }
+}
+
+/* After the menu has closed: the item Return chose, once. */
++ (void) runChosenItem: (NSMenuItem *)item
+{
+  NSMenu *menu = [item menu];
+  NSInteger index = [menu indexOfItem: item];
+
+  if (index >= 0)
+    [menu performActionForItemAtIndex: index];
 }
 
 @end
@@ -918,6 +1078,19 @@ GnomeThemeReleaseIsInTransientSubmenu(NSEvent *event)
             }
           break;
         }
+      /* After a navigation key, a pointer that hasn't moved doesn't take
+         the highlight back: the tracking loop re-highlights the row under
+         the pointer on each periodic event, so those are held back until
+         it moves. */
+      if (GnomeThemeKeyNavActive && type == NSPeriodic && GnomeThemeTrackingRootView != nil)
+        {
+          if (NSEqualPoints ([NSEvent mouseLocation], GnomeThemeKeyNavPointer))
+            {
+              event = originalIMP (self, _cmd, mask, expiration, mode, flag);
+              continue;
+            }
+          GnomeThemeKeyNavActive = NO;
+        }
       if (GnomeThemeDropNextRelease && [event windowNumber] != 0
         && (type == NSLeftMouseUp || type == NSRightMouseUp || type == NSOtherMouseUp))
         {
@@ -1075,6 +1248,9 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
       GnomeThemeTrackingRootView = menuView;
       GnomeThemeMenuDismissed = NO;
       GnomeThemeTrackingSession++;
+      GnomeThemeKeyNavActive = NO;
+      GnomeThemeKeyOpenedMenu = nil;
+      DESTROY (GnomeThemeKeyChosenItem);
     }
   if (GnomeThemeMenuTrackingEndsOnFirstRelease ())
     {
@@ -1105,6 +1281,23 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
   GnomeThemeTrackingMenuView = outerView;
   GnomeThemeTrackingFirstIndex = outerIndex;
   GnomeThemeTrackingIgnoresRelease = outerIgnores;
+  if (outerRoot == nil)
+    {
+      GnomeThemeKeyNavActive = NO;
+      GnomeThemeKeyOpenedMenu = nil;
+      if (GnomeThemeKeyChosenItem != nil)
+        {
+          /* Run once the menu has closed (☰ and context menus close
+             after tracking returns), in the mode the window runs in. */
+          [[NSRunLoop currentRunLoop] performSelector: @selector(runChosenItem:)
+                                               target: [GnomeThemeMenuEscape class]
+                                             argument: GnomeThemeKeyChosenItem
+                                                order: 0
+                                                modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
+                                                                NSModalPanelRunLoopMode, nil]];
+          DESTROY (GnomeThemeKeyChosenItem);
+        }
+    }
   return result;
 }
 
