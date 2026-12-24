@@ -2373,6 +2373,401 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
   [parent orderOut: nil];
 }
 
+/* Overnight #653: the dim's remaining cases. Each reads the window's
+   buffer as it is (DlgRedrawRead), never re-rendered. */
+
+/* What a dialog panel's top-left corner shows (its pattern, read at 1,1)
+   against what the parent's buffer holds under that point now. */
+- (NSString *) dlgCornerOf: (NSPanel *)panel over: (NSWindow *)parent stale: (BOOL *)stale
+{
+  NSView *frameView = [[parent contentView] superview];
+  NSImage *pattern = [[panel backgroundColor] patternImage];
+  NSBitmapImageRep *rep = (pattern != nil) ? (NSBitmapImageRep *)[[pattern representations] objectAtIndex: 0] : nil;
+  NSPoint at = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 1, NSMaxY ([panel frame]) - 2)] fromView: nil];
+  NSColor *under = DlgRedrawRead (parent, at);
+  NSColor *corner = [rep isKindOfClass: [NSBitmapImageRep class]] ? [rep colorAtX: 1 y: 1] : nil;
+
+  *stale = (corner == nil || DlgRedrawNear (corner, under) == NO);
+  return [NSString stringWithFormat: @"corner %@ over %@", DlgRedrawHex (corner), DlgRedrawHex (under)];
+}
+
+/* Nested coordinates and clipping: a tile in an offset container, and a
+   tile as a scroll view's document, scrolled, marked past its clip. */
+- (void) checkDialogDimNestedClipped
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 420, 280) title: @"QuirkProbe Dialog Nested"];
+  NSView *frameView, *outer, *inner;
+  NSScrollView *scroll;
+  QuirkProbeDimTile *nested, *doc;
+  NSPanel *panel;
+  NSPoint atNested, atDoc, atPlain;
+  NSColor *plain, *got;
+  NSUInteger docDraws;
+
+#define DLGGAP_EXPECT(what, point, want) do { \
+    got = DlgRedrawRead (parent, (point)); \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+
+  outer = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (15, 15, 250, 200)]);
+  inner = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (20, 25, 200, 150)]);
+  nested = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (130, 90, 50, 40)]);
+  nested->_fill = RETAIN (red);
+  [inner addSubview: nested];
+  [outer addSubview: inner];
+  [[parent contentView] addSubview: outer];
+  scroll = AUTORELEASE ([[NSScrollView alloc] initWithFrame: NSMakeRect (10, 10, 110, 90)]);
+  [scroll setHasVerticalScroller: NO];
+  [scroll setHasHorizontalScroller: NO];
+  doc = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (0, 0, 400, 400)]);
+  doc->_fill = RETAIN (red);
+  [scroll setDocumentView: doc];
+  [[scroll contentView] scrollToPoint: NSMakePoint (100, 100)];
+  [scroll reflectScrolledClipView: [scroll contentView]];
+  [inner addSubview: scroll];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atNested = [frameView convertPoint: NSMakePoint (25, 20) fromView: nested];
+  atDoc = [frameView convertPoint: NSMakePoint (NSMidX ([[scroll contentView] bounds]), NSMidY ([[scroll contentView] bounds]))
+                         fromView: [scroll contentView]];
+  atPlain = [frameView convertPoint: NSMakePoint (5, 5) fromView: [parent contentView]];
+  plain = DlgRedrawRead (parent, atPlain);
+
+  panel = [self dlgOwnPanelOver: parent at: 280 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 290, NSMinY ([parent frame]) + 170)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  DLGGAP_EXPECT (@"shown, nested", atNested, DlgRedrawDimmed (red));
+  DLGGAP_EXPECT (@"shown, document", atDoc, DlgRedrawDimmed (red));
+
+  ASSIGN (nested->_fill, green);
+  [nested setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"nested repainted", atNested, DlgRedrawDimmed (green));
+
+  /* Marked whole: most of it is outside the clip. */
+  docDraws = doc->_draws;
+  ASSIGN (doc->_fill, green);
+  [doc setNeedsDisplayInRect: [doc bounds]];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"document marked past its clip", atDoc, DlgRedrawDimmed (green));
+  DLGGAP_EXPECT (@"plain after the document", atPlain, DlgRedrawDimmed (plain));
+  if (doc->_draws == docDraws)
+    [bad addObject: @"the document never redrew: the step says nothing"];
+
+  /* Scrolled: the clip view copies what is already dimmed and marks the
+     strip it exposes. */
+  ASSIGN (doc->_fill, blue);
+  [[scroll contentView] scrollToPoint: NSMakePoint (130, 130)];
+  [scroll reflectScrolledClipView: [scroll contentView]];
+  [parent displayIfNeeded];
+  {
+    NSPoint atStrip = [frameView convertPoint: NSMakePoint (NSMaxX ([[scroll contentView] bounds]) - 3,
+                                                            NSMidY ([[scroll contentView] bounds]))
+                                     fromView: [scroll contentView]];
+    NSPoint atCopied = [frameView convertPoint: NSMakePoint (NSMinX ([[scroll contentView] bounds]) + 3,
+                                                             NSMinY ([[scroll contentView] bounds]) + 3)
+                                      fromView: [scroll contentView]];
+    NSColor *copied = DlgRedrawRead (parent, atCopied);
+
+    DLGGAP_EXPECT (@"scrolled, exposed strip", atStrip, DlgRedrawDimmed (blue));
+    [seen addObject: [NSString stringWithFormat: @"scrolled, copied corner %@", DlgRedrawHex (copied)]];
+    if (DlgRedrawNear (copied, DlgRedrawDimmed (green)) == NO && DlgRedrawNear (copied, DlgRedrawDimmed (blue)) == NO)
+      [bad addObject: [NSString stringWithFormat: @"scrolled, copied corner %@: neither dimmed green nor dimmed blue",
+        DlgRedrawHex (copied)]];
+  }
+  DLGGAP_EXPECT (@"plain after the scroll", atPlain, DlgRedrawDimmed (plain));
+
+  DlgOwnPost (didEnd, parent, panel);
+  [parent displayIfNeeded];
+  ASSIGN (nested->_fill, blue);
+  [nested setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"ended, nested", atNested, blue);
+  DLGGAP_EXPECT (@"ended, plain", atPlain, plain);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-nested-clipped" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-nested-clipped" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
+/* Paths around -[NSWindow displayIfNeeded]: a view's own -display, its
+   -displayRect:, and the frame view's -displayIfNeeded (as orderWindow:
+   calls it). Each read right after, and again after two ordinary cycles
+   with nothing dirtied (does it recover on its own?). */
+- (void) checkDialogDimDirectDisplay
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSArray *fills = [NSArray arrayWithObjects:
+    [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1],
+    [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1],
+    [NSColor colorWithCalibratedRed: 1 green: 1 blue: 0 alpha: 1], nil];
+  NSArray *names = [NSArray arrayWithObjects: @"view -display", @"view -displayRect:", @"frame view -displayIfNeeded", nil];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Direct"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint atTile;
+  NSUInteger i;
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atTile = [frameView convertPoint: NSMakePoint (40, 30) fromView: tile];
+  panel = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+
+  for (i = 0; i < [fills count]; i++)
+    {
+      NSColor *fill = [fills objectAtIndex: i];
+      NSString *name = [names objectAtIndex: i];
+      NSColor *now, *later;
+
+      ASSIGN (tile->_fill, fill);
+      if (i == 0)
+        [tile display];
+      else if (i == 1)
+        [tile displayRect: [tile bounds]];
+      else
+        {
+          [tile setNeedsDisplay: YES];
+          [frameView displayIfNeeded];
+        }
+      now = DlgRedrawRead (parent, atTile);
+      [self dlgSameCycles: 2];
+      later = DlgRedrawRead (parent, atTile);
+      [seen addObject: [NSString stringWithFormat: @"%@: right after %@, after 2 cycles %@ (dimmed is %@)",
+        name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill))]];
+      if (DlgRedrawNear (later, DlgRedrawDimmed (fill)) == NO)
+        [bad addObject: [NSString stringWithFormat: @"%@: still %@ after 2 cycles, wanted %@",
+          name, DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill))]];
+    }
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-direct-display" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-direct-display" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
+/* The corners of a panel when what is under its corner changes without a
+   move: (a) a repaint under it, one dialog; (b) the parent grows while two
+   dialogs are up, then the top one ends (the lower one's corners must
+   show the grown window: #2381 P1). (c) is (b) with one dialog, the
+   control that the resize alone is handled. */
+- (void) checkDialogDimCornersFollowContent
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  int run;
+
+  for (run = 0; run < 3; run++)
+    {
+      NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 200, 400, 260) title: @"QuirkProbe Dialog Corners"];
+      QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSZeroRect]);
+      NSPanel *a, *b = nil;
+      NSPoint corner;
+      NSString *what;
+      BOOL stale;
+      CGFloat grow = 60;
+
+      [parent orderFront: nil];
+      [parent display];
+      a = [self dlgOwnPanelOver: parent at: 30 colour: grey];
+      [a setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 80)];
+      /* A's top-left corner in the content view. */
+      corner = [[parent contentView] convertPoint: [parent convertScreenToBase:
+        NSMakePoint (NSMinX ([a frame]) + 1, NSMaxY ([a frame]) - 2)] fromView: nil];
+      if (run == 0)
+        {
+          /* Under the corner from the start. */
+          [tile setFrame: NSMakeRect (corner.x - 10, corner.y - 10, 20, 20)];
+          tile->_fill = RETAIN (red);
+        }
+      else
+        {
+          /* Kept to the top: below the corner now, under it once the
+             window is taller by `grow`. */
+          [tile setFrame: NSMakeRect (corner.x - 10, corner.y - grow - 10, 20, 20)];
+          [tile setAutoresizingMask: NSViewMinYMargin];
+          tile->_fill = RETAIN (red);
+        }
+      [[parent contentView] addSubview: tile];
+      [parent display];
+      DlgOwnPost (willShow, parent, a);
+      if (run == 1)
+        {
+          b = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+          [b setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 250, NSMinY ([parent frame]) + 60)];
+          DlgOwnPost (willShow, parent, b);
+        }
+      [parent display];
+      if (run == 0)
+        {
+          ASSIGN (tile->_fill, green);
+          [tile setNeedsDisplay: YES];
+          [parent displayIfNeeded];
+          [self dlgSameCycles: 2];
+          what = [self dlgCornerOf: a over: parent stale: &stale];
+          [seen addObject: [NSString stringWithFormat: @"repaint under the corner: %@", what]];
+          if (stale)
+            [bad addObject: [NSString stringWithFormat: @"repaint under the corner: %@", what]];
+        }
+      else
+        {
+          NSRect f = [parent frame];
+
+          [parent setFrame: NSMakeRect (NSMinX (f), NSMinY (f), NSWidth (f), NSHeight (f) + grow) display: YES];
+          [self dlgSameCycles: 2];
+          [parent displayIfNeeded];
+          if (b != nil)
+            {
+              DlgOwnPost (didEnd, parent, b);
+              [b orderOut: nil];
+              [self dlgSameCycles: 2];
+              [parent displayIfNeeded];
+            }
+          what = [self dlgCornerOf: a over: parent stale: &stale];
+          [seen addObject: [NSString stringWithFormat: @"%@: %@",
+            run == 1 ? @"grown with two up, top ended" : @"grown with one up (control)", what]];
+          if (stale)
+            [bad addObject: [NSString stringWithFormat: @"%@: %@",
+              run == 1 ? @"grown with two up, top ended" : @"grown with one up (control)", what]];
+        }
+      DlgOwnPost (didEnd, parent, a);
+      [a orderOut: nil];
+      [parent orderOut: nil];
+    }
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-corners-follow-content" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-corners-follow-content" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+}
+
+/* The theme switched away with a dim up, then back: the overlay goes with
+   it, the panel's own colour comes back, a repaint is plain, and nothing
+   is widened or dimmed after. Last in its run: it changes the theme. */
+- (void) checkDialogDimThemeTeardown
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Teardown"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  GSTheme *adwaita = RETAIN ([GSTheme theme]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint atTile;
+  NSColor *got;
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atTile = [frameView convertPoint: NSMakePoint (40, 30) fromView: tile];
+  panel = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  [seen addObject: [NSString stringWithFormat: @"up: overlays %lu, panel pattern %@",
+    (unsigned long)DlgOwnOverlays (parent), [[panel backgroundColor] patternImage] != nil ? @"yes" : @"no"]];
+
+  NS_DURING
+    {
+      [GSTheme setTheme: nil];
+      [self dlgSameCycles: 1];
+      [seen addObject: [NSString stringWithFormat: @"theme off: overlays %lu, panel colour %@",
+        (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex ([panel backgroundColor])]];
+      if (DlgOwnOverlays (parent) != 0)
+        [bad addObject: @"theme off: overlay left"];
+      if (DlgRedrawNear ([panel backgroundColor], grey) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme off: panel colour %@, not its own %@",
+          DlgRedrawHex ([panel backgroundColor]), DlgRedrawHex (grey)]];
+      ASSIGN (tile->_fill, green);
+      [tile setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      got = DlgRedrawRead (parent, atTile);
+      [seen addObject: [NSString stringWithFormat: @"theme off, repaint %@", DlgRedrawHex (got)]];
+      if (DlgRedrawNear (got, green) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme off, repaint %@, wanted plain %@",
+          DlgRedrawHex (got), DlgRedrawHex (green)]];
+      [GSTheme setTheme: adwaita];
+      [self dlgSameCycles: 1];
+      ASSIGN (tile->_fill, blue);
+      [tile setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      got = DlgRedrawRead (parent, atTile);
+      [seen addObject: [NSString stringWithFormat: @"theme back, overlays %lu, repaint %@",
+        (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex (got)]];
+      if (DlgOwnOverlays (parent) != 0 || DlgRedrawNear (got, blue) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme back: overlays %lu, repaint %@, wanted none and plain %@",
+          (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex (got), DlgRedrawHex (blue)]];
+      /* The dialog's end, long after: nothing to give back twice. */
+      DlgOwnPost (didEnd, parent, panel);
+      [parent displayIfNeeded];
+      if (DlgRedrawNear ([panel backgroundColor], grey) == NO)
+        [bad addObject: [NSString stringWithFormat: @"late DidEnd: panel colour %@", DlgRedrawHex ([panel backgroundColor])]];
+    }
+  NS_HANDLER
+    {
+      [bad addObject: [NSString stringWithFormat: @"raised %@: %@", [localException name], [localException reason]]];
+    }
+  NS_ENDHANDLER
+  if ([GSTheme theme] != adwaita)
+    [GSTheme setTheme: adwaita];
+  RELEASE (adwaita);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-theme-teardown" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-theme-teardown" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+#undef DLGGAP_EXPECT
+}
+
 - (void) pass: (NSString *)ident detail: (NSString *)detail
 {
   _passed++;
@@ -12555,6 +12950,17 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkDialogDimLifetime];
       [self checkDialogDimPanelMoved];
       [self checkDialogDimGuard];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly dialog-gaps: nesting, clipping, direct display, corners
+     that follow content, and theme teardown (last: it switches themes). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-gaps"])
+    {
+      [self checkDialogDimNestedClipped];
+      [self checkDialogDimDirectDisplay];
+      [self checkDialogDimCornersFollowContent];
+      [self checkDialogDimThemeTeardown];
       [self finish];
       return;
     }
