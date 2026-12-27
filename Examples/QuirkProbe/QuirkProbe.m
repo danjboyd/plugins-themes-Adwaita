@@ -8733,13 +8733,21 @@ static NSInteger QuirkProbeMouseStep;
   [popUp mouseDown: click];
   /* Keys that reached the popup only after tracking ended are processed now. */
   [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
-  detail = [NSString stringWithFormat: @"click-opened, items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want open shown 0, Down 3, 3, 3, Up 0); first responder %@; menu open after: %@",
+  detail = [NSString stringWithFormat: @"click-opened, items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want open shown 0, Down 3, 3, 3, Up 0); first responder %@; menu open after: %@; selected after it closed: %ld",
     [QuirkProbeMouseSteps componentsJoinedByString: @"; "], [[window firstResponder] class],
-    [[[[popUp menu] menuRepresentation] window] isVisible] ? @"yes" : @"no"];
+    [[[[popUp menu] menuRepresentation] window] isVisible] ? @"yes" : @"no", (long)[popUp indexOfSelectedItem]];
   ok = [QuirkProbeMouseSteps count] == 5
     && [[QuirkProbeMouseSteps subarrayWithRange: NSMakeRange (1, 4)] isEqualToArray: want];
   if (ok)
     [self pass: @"popup-keys-mouse-opened" detail: detail];
+  else if ([QuirkProbeMouseSteps count] == 5
+    && [[QuirkProbeMouseSteps subarrayWithRange: NSMakeRange (1, 4)] isEqualToArray:
+         [NSArray arrayWithObjects: @"Down -1", @"Down -1", @"Down -1", @"Up -1", nil]])
+    /* libs-gui: a click-opened pop-up runs -[NSMenuView trackWithEvent:],
+       whose event mask takes no key events, so the arrows wait in the
+       queue until the menu closes and never reach the theme. */
+    [self known: @"popup-keys-mouse-opened"
+         detail: [NSString stringWithFormat: @"libs-gui's menu tracking loop takes no keys: %@", detail]];
   else
     [self fail: @"popup-keys-mouse-opened" detail: detail];
   [[[[popUp menu] menuRepresentation] window] orderOut: nil];
