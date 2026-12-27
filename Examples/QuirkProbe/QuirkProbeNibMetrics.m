@@ -121,10 +121,16 @@ QuirkProbeTabRowInk(NSTabView *tabView, CGFloat rowHeight,
   background = [[rep colorAtX: (NSInteger)NSWidth (bounds) - 4 y: rows / 2]
     colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   backgroundSum = [background redComponent] + [background greenComponent] + [background blueComponent];
+  NSInteger width = [rep pixelsWide];
+  NSInteger height = MIN (rows, [rep pixelsHigh]);
+  char *ink = calloc ((size_t)MAX (1, width * height), 1);
+  NSInteger *rowCount = calloc ((size_t)MAX (1, height), sizeof (NSInteger));
+  NSInteger *columnCount = calloc ((size_t)MAX (1, width), sizeof (NSInteger));
+
   *textTop = *textBottom = *accentTop = -1;
-  for (y = 0; y < rows && y < [rep pixelsHigh]; y++)
+  for (y = 0; y < height; y++)
     {
-      for (x = 2; x < [rep pixelsWide] - 2; x++)
+      for (x = 2; x < width - 2; x++)
         {
           NSColor *c = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
           CGFloat r = [c redComponent], g = [c greenComponent], b = [c blueComponent];
@@ -138,14 +144,36 @@ QuirkProbeTabRowInk(NSTabView *tabView, CGFloat rowHeight,
             }
           else if (fabs (r + g + b - backgroundSum) > 0.9)
             {
+              ink[y * width + x] = 1;
+              rowCount[y]++;
+              columnCount[x]++;
+            }
+        }
+    }
+  /* Text, not lines: high contrast outlines the tab row and each tab, a
+     row across most of the width or a column down nearly all of it. */
+  for (y = 0; y < height; y++)
+    {
+      if (rowCount[y] * 10 >= (width - 4) * 6)
+        {
+          continue;
+        }
+      for (x = 2; x < width - 2; x++)
+        {
+          if (ink[y * width + x] && columnCount[x] < height - 2)
+            {
               if (*textTop < 0)
                 {
                   *textTop = y;
                 }
               *textBottom = y;
+              break;
             }
         }
     }
+  free (ink);
+  free (rowCount);
+  free (columnCount);
 }
 
 - (void) checkNibMetrics
