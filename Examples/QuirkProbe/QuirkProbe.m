@@ -256,6 +256,13 @@ QuirkProbeIsMagenta (NSUInteger red, NSUInteger green, NSUInteger blue)
   return red > 200 && green < 80 && blue > 200;
 }
 
+/* NSColor's darkGrayColor (85, 85, 85), within 12 on each channel. */
+static BOOL
+QuirkProbeIsDarkGray (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return labs ((long)red - 85) <= 12 && labs ((long)green - 85) <= 12 && labs ((long)blue - 85) <= 12;
+}
+
 /* The accent blue at full strength in any palette (a selected tab's
    underline): the light-palette focus test, which the dark accent #78aeed
    also meets. */
@@ -3828,7 +3835,12 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
     @"darkest pixel left of it %lu",
     (long)swatch.width, (long)swatch.height, (long)swatch.minX, (long)swatch.minY,
     NSWidth (bounds), NSHeight (bounds), (unsigned long)corner.count, (unsigned long)edge.darkest];
-  if (swatch.minX >= 4 && swatch.minY >= 3 && corner.count < 4 && edge.darkest > 450)
+  /* No dark bevel left of the swatch: nothing near black in the light
+     palette; in the dark one, nothing much darker than the window. */
+  if (swatch.minX >= 4 && swatch.minY >= 3 && corner.count < 4
+      && (QuirkProbeUsesDarkPalette ()
+          ? (NSInteger)edge.darkest > QuirkProbeWindowBackgroundSum () - 40
+          : edge.darkest > 450))
     {
       [self pass: @"colorwell-adwaita" detail: detail];
     }
@@ -4164,11 +4176,18 @@ QuirkProbeIsWhiteText (NSUInteger red, NSUInteger green, NSUInteger blue)
   dark = QuirkProbeMeasureIn (rep, QuirkProbeIsDarkFill, middle);
   white = QuirkProbeMeasureIn (rep, QuirkProbeIsWhiteText, middle);
   rep = QuirkProbeRender (plain);
-  plainDark = QuirkProbeMeasureIn (rep, QuirkProbeIsDarkFill,
+  /* The plain field isn't painted the custom colour: in the light
+     palette not dark at all; in the dark one (where fields are dark) not
+     darkGray. */
+  plainDark = QuirkProbeMeasureIn (rep, QuirkProbeUsesDarkPalette () ? QuirkProbeIsDarkGray : QuirkProbeIsDarkFill,
                                    NSMakeRect (10, 6, [rep pixelsWide] - 20, [rep pixelsHigh] - 12));
   detail = [NSString stringWithFormat: @"custom: %lu dark and %lu white pixels of %ld; plain: %lu dark",
                      (unsigned long)dark.count, (unsigned long)white.count,
                      (long)(NSWidth (middle) * NSHeight (middle)), (unsigned long)plainDark.count];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingString: @" (dark: plain counts darkGray pixels)"];
+    }
   if (dark.count > NSWidth (middle) * NSHeight (middle) / 2 && white.count > 20
     && plainDark.count < NSWidth (middle) * NSHeight (middle) / 4)
     {
@@ -6415,7 +6434,9 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   after = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsAnyPixel, edge).darkest;
   QuirkProbeMoveMouse (_toolbarWindow, NSMakePoint (NSMaxX (inWindow) + 150, NSMinY (inWindow) - 30));
 
-  if (after + 20 <= before)
+  /* Darkest pixel of the strip: libadwaita's hover is the foreground at a
+     low opacity, darker in the light palette and lighter in the dark. */
+  if (QuirkProbeUsesDarkPalette () ? after >= before + 20 : after + 20 <= before)
     {
       [self pass: @"toolbar-hover"
           detail: [NSString stringWithFormat: @"background %lu away from the pointer, %lu under it",
@@ -12793,7 +12814,17 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
   under = NSMaxX (clip) >= NSMaxX (strip) && NSMinX (strip) >= NSMinX (clip);
   hitRest = [scrollView hitTest: [[scrollView superview] convertPoint: NSMakePoint (NSMidX (strip), NSMidY (strip))
                                                              fromView: scrollView]];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      /* Ink against what's under the scroller (the clip view's own
+         background), not against white: a dark view is all "ink". */
+      NSUInteger under3[3];
+
+      QuirkProbeRingPixel (QuirkProbeRender ([scrollView contentView]), 2, 2, under3);
+      QuirkProbeInkBackground = under3[0] + under3[1] + under3[2];
+    }
   inkRest = QuirkProbeMeasure (QuirkProbeRender (scroller), QuirkProbeIsInk).count;
+  QuirkProbeInkBackground = 750;
 
   {
     /* The slider shown: pixels in the scroller's strip that change from
