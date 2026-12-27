@@ -598,7 +598,38 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
       case NSDownArrowFunctionKey:
       case NSUpArrowFunctionKey:
         {
-          NSInteger next = GnomeThemeMenuNextIndex (menu, index, c == NSDownArrowFunctionKey ? 1 : -1);
+          NSInteger step = (c == NSDownArrowFunctionKey) ? 1 : -1;
+          NSInteger next;
+
+          /* A pop-up button's list, opened by a click: the keys start
+             from the chosen item and stop at the ends, as when it's
+             opened from the keyboard (F-M1) and as GtkDropDown's list.
+             Other menus wrap. */
+          if ([menu respondsToSelector: @selector(_ownedByPopUp)] && [(id)menu _ownedByPopUp])
+            {
+              NSInteger count = [menu numberOfItems];
+
+              if (index < 0 && [(id)menu respondsToSelector: @selector(_owningPopUp)])
+                index = [[(id)menu _owningPopUp] indexOfSelectedItem];
+              next = -1;
+              if (index < 0)
+                index = (step > 0) ? -1 : count;
+              for (index += step; index >= 0 && index < count; index += step)
+                {
+                  if (GnomeThemeMenuItemCanBeChosen ((NSMenuItem *)[menu itemAtIndex: index]))
+                    {
+                      next = index;
+                      break;
+                    }
+                }
+              /* Nothing further: the highlight stays where it is (the
+                 chosen item, shown, when nothing was highlighted yet). */
+              if (next < 0 && [view highlightedItemIndex] < 0
+                && [(id)menu respondsToSelector: @selector(_owningPopUp)])
+                next = [[(id)menu _owningPopUp] indexOfSelectedItem];
+            }
+          else
+            next = GnomeThemeMenuNextIndex (menu, index, step);
 
           if (next >= 0)
             GnomeThemeMenuHighlight (menu, next);
