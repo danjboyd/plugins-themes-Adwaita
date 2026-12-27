@@ -226,11 +226,114 @@ QuirkProbeIsMagenta (NSUInteger red, NSUInteger green, NSUInteger blue)
   return red > 200 && green < 80 && blue > 200;
 }
 
-/* The focus ring: the accent blue blended toward the window background. */
+/* The accent blue at full strength in any palette (a selected tab's
+   underline): the light-palette focus test, which the dark accent #78aeed
+   also meets. */
+static BOOL
+QuirkProbeIsStrongAccent (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return blue > 200 && blue > red + 30;
+}
+
+/* The focus ring in the dark palette: GnomeThemeDrawFocusRing strokes
+   keyboardFocusIndicatorColor blended 0.68 toward windowBackgroundColor,
+   about (62, 79, 102) for the blue accent on #222226. Read once. */
+static NSInteger QuirkProbeRingExpected[3] = { -1, -1, -1 };
+static const NSInteger QuirkProbeRingTolerance = 18;
+
+static void
+QuirkProbeExpectedRing (NSInteger rgb[3])
+{
+  if (QuirkProbeRingExpected[0] < 0)
+    {
+      NSColor *accent = [[NSColor keyboardFocusIndicatorColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      NSColor *ring = [accent blendedColorWithFraction: 0.68 ofColor: background];
+
+      ring = [ring colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      QuirkProbeRingExpected[0] = lround ([ring redComponent] * 255.0);
+      QuirkProbeRingExpected[1] = lround ([ring greenComponent] * 255.0);
+      QuirkProbeRingExpected[2] = lround ([ring blueComponent] * 255.0);
+    }
+  rgb[0] = QuirkProbeRingExpected[0];
+  rgb[1] = QuirkProbeRingExpected[1];
+  rgb[2] = QuirkProbeRingExpected[2];
+}
+
+/* The focus ring: the accent blue blended toward the window background.
+   In the light palette, a light blue; in the dark one, within
+   QuirkProbeRingTolerance of the expected blend on every channel, and
+   still blue (a neutral grey near it isn't the ring). */
 static BOOL
 QuirkProbeIsFocusBlue (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      NSInteger expected[3];
+
+      QuirkProbeExpectedRing (expected);
+      return labs ((NSInteger)red - expected[0]) <= QuirkProbeRingTolerance
+        && labs ((NSInteger)green - expected[1]) <= QuirkProbeRingTolerance
+        && labs ((NSInteger)blue - expected[2]) <= QuirkProbeRingTolerance
+        && blue > red + 20;
+    }
   return blue > 200 && blue > red + 30;
+}
+
+/* Dark palette only: whether QuirkProbeIsFocusBlue tells the expected ring
+   from what's around it: it must accept the expected colour and reject the
+   window background, a high-contrast border (the background halfway to
+   the text) and a button fill (10% toward the text). On failure `detail`
+   says why, and a check reports "detector invalid" rather than a result. */
+static BOOL
+QuirkProbeFocusDetectorValid (NSString **detail)
+{
+  NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *rejects[3];
+  NSString *names[3] = { @"background", @"border", @"button fill" };
+  NSInteger expected[3];
+  int i;
+
+  QuirkProbeExpectedRing (expected);
+  rejects[0] = background;
+  rejects[1] = [[background blendedColorWithFraction: 0.5 ofColor: text] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  rejects[2] = [[background blendedColorWithFraction: 0.1 ofColor: text] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  if (QuirkProbeIsFocusBlue (expected[0], expected[1], expected[2]) == NO)
+    {
+      *detail = [NSString stringWithFormat: @"detector invalid: rejects the expected ring (%ld,%ld,%ld)",
+        (long)expected[0], (long)expected[1], (long)expected[2]];
+      return NO;
+    }
+  for (i = 0; i < 3; i++)
+    {
+      NSUInteger r = lround ([rejects[i] redComponent] * 255.0);
+      NSUInteger g = lround ([rejects[i] greenComponent] * 255.0);
+      NSUInteger b = lround ([rejects[i] blueComponent] * 255.0);
+
+      if (QuirkProbeIsFocusBlue (r, g, b))
+        {
+          *detail = [NSString stringWithFormat: @"detector invalid: accepts the %@ (%lu,%lu,%lu)",
+            names[i], (unsigned long)r, (unsigned long)g, (unsigned long)b];
+          return NO;
+        }
+    }
+  return YES;
+}
+
+/* The colour of one pixel (top-left origin), 0-255 per channel. */
+static void
+QuirkProbeRingPixel (NSBitmapImageRep *rep, NSInteger x, NSInteger y, NSUInteger rgb[3])
+{
+  NSUInteger pixel[5];
+  NSInteger bits = [rep bitsPerSample];
+  NSUInteger maxValue = (bits >= 16) ? 65535 : ((1u << bits) - 1);
+  NSInteger start = ([rep hasAlpha] && ([rep bitmapFormat] & NSAlphaFirstBitmapFormat)) ? 1 : 0;
+
+  [rep getPixel: pixel atX: x y: y];
+  rgb[0] = pixel[start] * 255 / maxValue;
+  rgb[1] = pixel[start + 1] * 255 / maxValue;
+  rgb[2] = pixel[start + 2] * 255 / maxValue;
 }
 
 /* Strong red, in no palette: the About panel probe's icon. */
@@ -6319,8 +6422,11 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   NSWindow *main = [self windowWithFrame: NSMakeRect (480, 600, 200, 60) title: @"QuirkProbe Focus Main"];
   NSWindow *dialog = [self windowWithFrame: NSMakeRect (480, 700, 260, 60) title: @"QuirkProbe Focus Dialog"];
   NSButton *checkbox = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (20, 18, 220, 24)]);
-  QuirkProbeInk opened, afterKey;
+  QuirkProbeInk opened, afterKey, patch = { 0 };
   NSString *detail;
+  NSString *invalid = nil;
+  BOOL dark = QuirkProbeUsesDarkPalette ();
+  BOOL valid = dark ? QuirkProbeFocusDetectorValid (&invalid) : YES;
 
   [checkbox setButtonType: NSSwitchButton];
   [checkbox setTitle: @"Show sizes"];
@@ -6334,6 +6440,12 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   QuirkProbeSendApplicationEvent (dialog, NSKeyDown);
   [dialog display];
   afterKey = QuirkProbeMeasure (QuirkProbeRender (checkbox), QuirkProbeIsFocusBlue);
+  if (dark)
+    {
+      /* Negative control: window background above-left of the checkbox. */
+      patch = QuirkProbeMeasureIn (QuirkProbeRender ([dialog contentView]), QuirkProbeIsFocusBlue,
+                                   NSMakeRect (0, 0, 15, 15));
+    }
   [self saveWindow: dialog named: @"focus-visible-per-window"];
   /* Leave focus-visible off for later checks. */
   QuirkProbeSendApplicationEvent (dialog, NSLeftMouseDown);
@@ -6346,7 +6458,16 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   detail = [NSString stringWithFormat: @"checkbox ring pixels: %lu when the dialog opens after a key "
     @"in another window (want 0), %lu after a key in the dialog", (unsigned long)opened.count,
     (unsigned long)afterKey.count];
-  if (opened.count == 0 && afterKey.count > 20)
+  if (dark)
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: %lu in the background patch (want 0)",
+        (unsigned long)patch.count];
+    }
+  if (valid == NO)
+    {
+      [self fail: @"focus-visible-per-window" detail: [NSString stringWithFormat: @"%@; %@", invalid, detail]];
+    }
+  else if (opened.count == 0 && afterKey.count > 20 && patch.count == 0)
     {
       [self pass: @"focus-visible-per-window" detail: detail];
     }
@@ -6473,8 +6594,13 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect (40, 15, 120, 30)];
   NSRect bounds;
   NSRect inner;
-  QuirkProbeInk afterClick, afterKey, title, corner;
+  QuirkProbeInk afterClick, afterKey, title, corner, patch = { 0 };
   NSString *detail;
+  NSString *invalid = nil;
+  BOOL dark = QuirkProbeUsesDarkPalette ();
+  BOOL valid = dark ? QuirkProbeFocusDetectorValid (&invalid) : YES;
+  NSUInteger observed[3] = { 0, 0, 0 };
+  NSInteger expected[3] = { 0, 0, 0 };
 
   [button setTitle: @"Cancel"];
   [button setBezelStyle: NSRoundedBezelStyle];
@@ -6493,6 +6619,18 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   afterKey = QuirkProbeMeasure (QuirkProbeRender (button), QuirkProbeIsFocusBlue);
   title = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsFocusBlue, inner);
   corner = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsFocusBlue, NSMakeRect (0, 0, 2, 2));
+  if (dark)
+    {
+      NSBitmapImageRep *rep = QuirkProbeRender (button);
+
+      /* Negative control: window background left of the button. */
+      patch = QuirkProbeMeasureIn (QuirkProbeRender ([window contentView]), QuirkProbeIsFocusBlue,
+                                   NSMakeRect (0, 0, 30, 20));
+      if (afterKey.count > 0)
+        {
+          QuirkProbeRingPixel (rep, afterKey.minX + 1, afterKey.minY + afterKey.height / 2, observed);
+        }
+    }
   [self saveWindow: window named: @"button-focus"];
   /* Leave focus-visible off for later checks. */
   QuirkProbeSendApplicationEvent (window, NSLeftMouseDown);
@@ -6504,9 +6642,22 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
     (unsigned long)afterClick.count, (unsigned long)afterKey.count,
     (long)afterKey.width, (long)afterKey.height, NSWidth (bounds), NSHeight (bounds),
     (unsigned long)title.count, (unsigned long)corner.count];
-  if (afterClick.count == 0 && afterKey.count > 0
+  if (dark)
+    {
+      QuirkProbeExpectedRing (expected);
+      detail = [detail stringByAppendingFormat: @"; dark: expected ring (%ld,%ld,%ld) +-%ld, "
+        @"observed (%lu,%lu,%lu) at the left edge, %lu in the background patch (want 0)",
+        (long)expected[0], (long)expected[1], (long)expected[2], (long)QuirkProbeRingTolerance,
+        (unsigned long)observed[0], (unsigned long)observed[1], (unsigned long)observed[2],
+        (unsigned long)patch.count];
+    }
+  if (valid == NO)
+    {
+      [self fail: @"button-focus-ring" detail: [NSString stringWithFormat: @"%@; %@", invalid, detail]];
+    }
+  else if (afterClick.count == 0 && afterKey.count > 0
     && afterKey.width + 4 >= NSWidth (bounds) && afterKey.height + 4 >= NSHeight (bounds)
-    && title.count == 0 && corner.count == 0)
+    && title.count == 0 && corner.count == 0 && patch.count == 0)
     {
       [self pass: @"button-focus-ring" detail: detail];
     }
@@ -6606,7 +6757,7 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   [self saveWindow: window named: @"tabs"];
   [window orderOut: nil];
 
-  accent = QuirkProbeMeasureIn (rep, QuirkProbeIsFocusBlue, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
+  accent = QuirkProbeMeasureIn (rep, QuirkProbeIsStrongAccent, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
   text = QuirkProbeMeasureIn (rep, QuirkProbeIsTextInk, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
   detail = [NSString stringWithFormat: @"accent %ldx%ld at x %ld in a %gpt strip; labels from x %ld",
     (long)accent.width, (long)accent.height, (long)accent.minX, tabHeight, (long)text.minX];
