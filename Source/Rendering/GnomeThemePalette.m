@@ -580,6 +580,17 @@ GnomeThemeAddRolePackColors(NSColorList *colors, BOOL dark, BOOL highContrast)
       GnomeThemePopulateLightPalette (colors);
     }
   GnomeThemeApplyAccent (colors, [settings accentColorName], dark);
+  /* Accent-coloured text and links: libadwaita's accent_color (the
+     accent with its oklab lightness at most 0.5, or at least 0.85 in the
+     dark style), readable on the window and view backgrounds. Text only:
+     fills keep selectedControlColor (accent_bg_color). Trellis reads
+     linkColor for LinkText. */
+  {
+    NSColor *accentText = GnomeThemeStandaloneAccent ([colors colorWithKey: @"selectedControlColor"], dark);
+
+    [colors setColor: accentText forKey: @"GnomeThemeAccentTextColor"];
+    [colors setColor: accentText forKey: @"linkColor"];
+  }
   if (highContrast)
     {
       GnomeThemeApplyHighContrast (colors);
