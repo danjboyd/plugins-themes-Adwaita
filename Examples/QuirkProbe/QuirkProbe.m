@@ -999,6 +999,13 @@ static int QuirkProbeFrameMarkRaises;
   NSColor *_nestFill;
   BOOL _nestAlways; /* keep _nestTile: nest on every draw */
   BOOL _armMarkRaise; /* drawing arms one raise in the test frame view */
+  /* dialog-nesting: nest with a direct -display instead of
+     -displayIfNeeded; raise from -drawRect: (after filling) this many
+     times; and, once, end _endParent's dialog _endPanel while drawing. */
+  BOOL _nestDirect;
+  NSUInteger _drawRaises;
+  NSWindow *_endParent;
+  NSWindow *_endPanel;
 }
 @end
 
@@ -1037,8 +1044,31 @@ static int QuirkProbeFrameMarkRaises;
           _nestTile = nil;
         }
       ASSIGN (nest->_fill, _nestFill);
-      [nest setNeedsDisplay: YES];
-      [[nest window] displayIfNeeded];
+      if (_nestDirect)
+        {
+          [nest display];
+        }
+      else
+        {
+          [nest setNeedsDisplay: YES];
+          [[nest window] displayIfNeeded];
+        }
+    }
+  if (_endParent != nil)
+    {
+      NSWindow *parent = _endParent, *panel = _endPanel;
+
+      _endParent = nil;
+      _endPanel = nil;
+      [[NSNotificationCenter defaultCenter]
+        postNotificationName: @"TRDialogDidEndNotification"
+                      object: parent
+                    userInfo: [NSDictionary dictionaryWithObject: panel forKey: @"TRDialogPanel"]];
+    }
+  if (_drawRaises > 0)
+    {
+      _drawRaises--;
+      [NSException raise: @"QuirkProbeDimTileDrawRaise" format: @"raised from -drawRect: by the test tile"];
     }
 }
 
@@ -2451,6 +2481,173 @@ QuirkProbeMakeFrameMarkRaise (NSView *frameView)
 
 #undef DLGGUARD_EXPECT
 #undef DLGGUARD_REPORT
+}
+
+/* Dialog dim with direct -display (dim-flash's per-window hold) where the
+   earlier fixtures don't reach (dim-flash-impl-20261224 "not natively
+   tested"): a sibling displayed inside a sibling's draw; a window without
+   a dialog, and one with, displayed inside a dimmed window's draw; the
+   dialog ending inside a draw; an exception from -drawRect:; and the
+   parent resized while dimmed. Each reads the window's buffer right after
+   the call and after 2 ordinary cycles, and counts draws in 3 more. */
+- (NSString *) dlgNestRead: (QuirkProbeDimTile *)tile want: (NSColor *)want name: (NSString *)name
+                       bad: (NSMutableArray *)bad
+{
+  NSColor *now = [self dlgGuardColourOf: tile];
+  NSColor *later;
+  NSUInteger draws;
+
+  [self dlgSameCycles: 2];
+  later = [self dlgGuardColourOf: tile];
+  draws = tile->_draws;
+  [self dlgSameCycles: 3];
+  if (DlgRedrawNear (later, want) == NO)
+    [bad addObject: [NSString stringWithFormat: @"%@: %@ after 2 cycles, wanted %@", name, DlgRedrawHex (later), DlgRedrawHex (want)]];
+  if (tile->_draws != draws)
+    [bad addObject: [NSString stringWithFormat: @"%@: +%lu draws in 3 idle cycles", name, (unsigned long)(tile->_draws - draws)]];
+  return [NSString stringWithFormat: @"%@ %@ right after, %@ after 2 cycles (want %@), +%lu draws idle",
+    name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (want), (unsigned long)(tile->_draws - draws)];
+}
+
+- (void) checkDialogDimDirectNesting
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *yellow = [NSColor colorWithCalibratedRed: 1 green: 1 blue: 0 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *q;
+  NSWindow *pa, *pb, *plain, *panel;
+  NSMutableArray *bad, *seen;
+  BOOL raised;
+
+#define DLGNEST_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: [seen componentsJoinedByString: @"; "]]; \
+    else [self fail: (ident) detail: [NSString stringWithFormat: @"%@ [seen: %@]", \
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]]; } while (0)
+
+  /* 1. Same window: A's direct display displays its sibling B directly. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  a[0]->_nestTile = a[1];
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"A" bad: bad]];
+  [seen addObject: [self dlgNestRead: a[1] want: DlgRedrawDimmed (green) name: @"sibling B inside A" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-sibling-direct");
+  [self dlgGuardEnd: pa];
+
+  /* 2. Across windows: a dimmed window's draw displays a tile in a window
+     with no dialog (must stay plain) and one in a window with its own
+     dialog (dimmed). */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  plain = [self windowWithFrame: NSMakeRect (520, 300, 200, 120) title: @"QuirkProbe Dialog Nest Plain"];
+  q = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  q->_fill = RETAIN (red);
+  [[plain contentView] addSubview: q];
+  [plain orderFront: nil];
+  [plain display];
+  a[0]->_nestTile = q;
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, yellow);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"A" bad: bad]];
+  [seen addObject: [self dlgNestRead: q want: yellow name: @"no-dialog window inside A" bad: bad]];
+  a[0]->_nestTile = b[0];
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, yellow);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (yellow) name: @"A again" bad: bad]];
+  [seen addObject: [self dlgNestRead: b[0] want: DlgRedrawDimmed (green) name: @"dialog window inside A" bad: bad]];
+  /* The plain window, repainted on its own afterwards: still plain. */
+  ASSIGN (q->_fill, blue);
+  [q display];
+  [seen addObject: [self dlgNestRead: q want: blue name: @"no-dialog window afterwards" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-cross-window-direct");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+  [plain orderOut: nil];
+
+  /* 3. The dialog ends while the parent draws (direct display): the tile
+     ends up plain, a later repaint is plain, and a new dialog dims again. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  panel = DlgOwnTarget (pa);
+  a[0]->_endParent = pa;
+  a[0]->_endPanel = panel;
+  ASSIGN (a[0]->_fill, green);
+  [a[0] display];
+  [panel orderOut: nil];
+  [seen addObject: [self dlgNestRead: a[0] want: green name: @"ended inside the draw" bad: bad]];
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: blue name: @"next repaint" bad: bad]];
+  panel = [self dlgOwnPanelOver: pa at: 0 colour: [NSColor colorWithCalibratedWhite: 0.5 alpha: 1]];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([pa frame]) + 260, NSMinY ([pa frame]) + 120)];
+  DlgOwnPost (@"TRDialogWillShowNotification", pa, panel);
+  [pa display];
+  ASSIGN (a[0]->_fill, yellow);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (yellow) name: @"a new dialog" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-end-inside-draw");
+  [self dlgGuardEnd: pa];
+
+  /* 4. An exception from -drawRect: during a direct display: it reaches
+     the caller, and the next repaints, in that window and another dimmed
+     one, are dimmed and the windows go quiet (the hold was released). */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_drawRaises = 1;
+  ASSIGN (a[0]->_fill, green);
+  raised = NO;
+  NS_DURING
+    {
+      [a[0] display];
+    }
+  NS_HANDLER
+    {
+      raised = [[localException name] isEqualToString: @"QuirkProbeDimTileDrawRaise"];
+    }
+  NS_ENDHANDLER
+  [seen addObject: raised ? @"raised to the caller" : @"not raised"];
+  if (raised == NO)
+    [bad addObject: @"the exception didn't reach the caller"];
+  a[0]->_drawRaises = 0;
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"same window after" bad: bad]];
+  ASSIGN (b[0]->_fill, yellow);
+  [b[0] display];
+  [seen addObject: [self dlgNestRead: b[0] want: DlgRedrawDimmed (yellow) name: @"other window after" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-draw-exception");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+
+  /* 5. The parent grows while dimmed: a tile pinned to the right edge,
+     moved into the new area, is dimmed, and the window goes quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  [a[1] setAutoresizingMask: NSViewMinXMargin];
+  ASSIGN (a[1]->_fill, green);
+  [pa setFrame: NSMakeRect (NSMinX ([pa frame]), NSMinY ([pa frame]), NSWidth ([pa frame]) + 120, NSHeight ([pa frame]))
+       display: YES];
+  [seen addObject: [NSString stringWithFormat: @"tile moved to x %g", NSMinX ([a[1] frame])]];
+  [seen addObject: [self dlgNestRead: a[1] want: DlgRedrawDimmed (green) name: @"pinned tile after the resize" bad: bad]];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (red) name: @"left tile after the resize" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-resize");
+  [self dlgGuardEnd: pa];
+#undef DLGNEST_REPORT
 }
 
 /* A dialog's panel that moves or grows after it's shown (TRDialog refits
@@ -13445,6 +13642,14 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self finish];
       return;
     }
+  /* -ProbeOnly dialog-nesting: direct display nested across siblings and
+     windows, a dialog ending or an exception inside a draw, a resize. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-nesting"])
+    {
+      [self checkDialogDimDirectNesting];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly dialog-gaps: nesting, clipping, direct display, corners
      that follow content, and theme teardown (last: it switches themes). */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-gaps"])
@@ -13804,6 +14009,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDialogDimLifetime];
   [self checkDialogDimPanelMoved];
   [self checkDialogDimGuard];
+  [self checkDialogDimDirectNesting];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
      delegate turns the menu bar off, and a Preferences window whose
