@@ -172,11 +172,33 @@ QuirkProbeIsTextInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   return (red + green + blue) < 306;
 }
 
+/* The window background's red + green + blue, 0-765. Read once. */
+static NSInteger QuirkProbeWindowSum = -1;
+
+static NSInteger
+QuirkProbeWindowBackgroundSum (void)
+{
+  if (QuirkProbeWindowSum < 0)
+    {
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+      QuirkProbeWindowSum = (background == nil) ? 750
+        : lround (([background redComponent] + [background greenComponent] + [background blueComponent]) * 255.0);
+    }
+  return QuirkProbeWindowSum;
+}
+
 /* Anything visibly darker than a white background: dim text, grid lines,
-   borders. */
+   borders. In the dark palette, the same distance the other way: visibly
+   lighter than the window background (the view background is darker
+   still), since there lines and text are lighter than what's under them. */
 static BOOL
 QuirkProbeIsNotWhite (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (NSInteger)(red + green + blue) > QuirkProbeWindowBackgroundSum () + 45;
+    }
   return (red + green + blue) < 705;
 }
 
@@ -198,6 +220,14 @@ QuirkProbeIsInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   NSInteger difference = (NSInteger)(red + green + blue) - (NSInteger)QuirkProbeInkBackground;
 
   return difference > 150 || difference < -150;
+}
+
+/* Ink lighter than the background whose sum is QuirkProbeInkBackground
+   by more than 60: a dimmed light glyph on a dark fill. */
+static BOOL
+QuirkProbeIsLighterInk (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return (NSInteger)(red + green + blue) > (NSInteger)QuirkProbeInkBackground + 60;
 }
 
 /* How far the ink in `area` is from the background, at most. */
@@ -3642,16 +3672,23 @@ QuirkProbeIsRed (NSUInteger red, NSUInteger green, NSUInteger blue)
   return red > 180 && green < 80 && blue < 80;
 }
 
-/* A glyph's antialiased strokes on a control's fill. */
+/* A glyph's antialiased strokes on a control's fill: dark ones in the
+   light palette, light ones in the dark (above a high-contrast border, the
+   background halfway to the text). */
 static BOOL
 QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (red + green + blue) > 480;
+    }
   return (red + green + blue) < 600;
 }
 
 /* Glyph ink in each half of a stepper, from the theme's own button rects
    (as NSStepperCell hit-tests them), in the render's top-left pixels. */
 - (void) measureStepper: (NSStepper *)stepper up: (QuirkProbeInk *)up down: (QuirkProbeInk *)down
+          dimmedUp: (QuirkProbeInk *)dimUp
 {
   GSTheme *theme = [GSTheme theme];
   NSRect bounds = [stepper bounds];
@@ -3664,8 +3701,23 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
       upRect.origin.y = NSHeight (bounds) - NSMaxY (upRect);
       downRect.origin.y = NSHeight (bounds) - NSMaxY (downRect);
     }
+  /* The middle of each half, where the glyph is: high contrast outlines
+     the halves and rounds their outer corners in the foreground at 50%,
+     dark enough to count as glyph ink. */
+  upRect = NSInsetRect (upRect, floor (NSWidth (upRect) * 0.21), floor (NSHeight (upRect) * 0.17));
+  downRect = NSInsetRect (downRect, floor (NSWidth (downRect) * 0.21), floor (NSHeight (downRect) * 0.17));
   *up = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, upRect);
   *down = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, downRect);
+  if (dimUp != NULL)
+    {
+      NSUInteger fill[3];
+
+      /* Lighter than the half's own fill, at the measured area's corner. */
+      QuirkProbeRingPixel (rep, (NSInteger)NSMinX (upRect), (NSInteger)NSMinY (upRect), fill);
+      QuirkProbeInkBackground = fill[0] + fill[1] + fill[2];
+      *dimUp = QuirkProbeMeasureIn (rep, QuirkProbeIsLighterInk, upRect);
+      QuirkProbeInkBackground = 750;
+    }
 }
 
 - (void) checkSteppers
@@ -3674,13 +3726,13 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   NSRect bounds = [_tallStepper bounds];
   NSRect upRect = [theme stepperUpButtonRectWithFrame: bounds];
   NSRect downRect = [theme stepperDownButtonRectWithFrame: bounds];
-  QuirkProbeInk up, down;
+  QuirkProbeInk up, down, dimUp;
   NSString *detail;
   CGFloat middle = NSWidth (bounds) / 2.0;
 
   /* A Cocoa-sized stepper: an up half above a down half, each with a glyph
      in the middle. */
-  [self measureStepper: _tallStepper up: &up down: &down];
+  [self measureStepper: _tallStepper up: &up down: &down dimmedUp: NULL];
   detail = [NSString stringWithFormat: @"%gx%g: up half %@ (ink %ldx%ld at x %ld), down half %@ (ink %ldx%ld at x %ld)",
     NSWidth (bounds), NSHeight (bounds), NSStringFromRect (upRect),
     (long)up.width, (long)up.height, (long)up.minX, NSStringFromRect (downRect),
@@ -3712,10 +3764,22 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
     }
 
   /* At its maximum, the up half is dimmed, as GTK's spin button. */
-  [self measureStepper: _maxedStepper up: &up down: &down];
+  [self measureStepper: _maxedStepper up: &up down: &down dimmedUp: &dimUp];
   detail = [NSString stringWithFormat: @"at the maximum: darkest up glyph pixel %lu, down %lu (r+g+b)",
     (unsigned long)up.darkest, (unsigned long)down.darkest];
-  if (down.count > 0 && (up.count == 0 || up.darkest > down.darkest + 100))
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: lightest up %lu, down %lu; dimmed up glyph %ldx%ld, lightest %lu",
+        (unsigned long)up.lightest, (unsigned long)down.lightest,
+        (long)dimUp.width, (long)dimUp.height, (unsigned long)dimUp.lightest];
+    }
+  /* In the dark palette the dimmed + must still be drawn: something
+     lighter than the fill, the size of the + above. */
+  if (down.count > 0
+      && (QuirkProbeUsesDarkPalette ()
+          ? ((up.count == 0 || up.lightest + 100 < down.lightest) && dimUp.count > 0 && dimUp.height >= 6
+             && dimUp.lightest + 100 < down.lightest)
+          : (up.count == 0 || up.darkest > down.darkest + 100)))
     {
       [self pass: @"stepper-dims-at-limit" detail: detail];
     }
@@ -3728,7 +3792,7 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   bounds = [_wideStepper bounds];
   upRect = [theme stepperUpButtonRectWithFrame: bounds];
   downRect = [theme stepperDownButtonRectWithFrame: bounds];
-  [self measureStepper: _wideStepper up: &up down: &down];
+  [self measureStepper: _wideStepper up: &up down: &down dimmedUp: NULL];
   detail = [NSString stringWithFormat: @"%gx%g: up %@ (ink %ldx%ld), down %@ (ink %ldx%ld)",
     NSWidth (bounds), NSHeight (bounds), NSStringFromRect (upRect), (long)up.width, (long)up.height,
     NSStringFromRect (downRect), (long)down.width, (long)down.height];
@@ -6182,9 +6246,16 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   detail = [NSString stringWithFormat: @"header text starts at %ldpt, rows at %ldpt; darkest header %lu, rows %lu",
     (long)headerInk.minX, (long)rowInk.minX,
     (unsigned long)headerInk.darkest, (unsigned long)rowInk.darkest];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: lightest header %lu, rows %lu",
+        (unsigned long)headerInk.lightest, (unsigned long)rowInk.lightest];
+    }
   if (headerInk.count > 0 && rowInk.count > 0
     && ABS (headerInk.minX - rowInk.minX) <= 2
-    && headerInk.darkest >= rowInk.darkest + 120)
+    && (QuirkProbeUsesDarkPalette ()
+        ? headerInk.lightest + 120 <= rowInk.lightest
+        : headerInk.darkest >= rowInk.darkest + 120))
     {
       [self pass: @"table-header" detail: detail];
     }
