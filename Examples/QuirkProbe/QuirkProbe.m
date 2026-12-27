@@ -6347,7 +6347,11 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
    fallback border (its -toolbarBorderColor with no theme colour:
    darkGrayColor) without also catching what the theme draws itself:
    the largest distance of the theme's own column from its background
-   against the fallback's. Pass: they are at least 30 apart. */
+   against the fallback's. Pass: they are at least 30 apart, or, where a
+   distance can't tell them apart (high-contrast dark, whose own 1px
+   outline is further from the background than darkGray), no pixel of
+   the column is darkGray's colour (within 12 on each channel) and the
+   theme's toolbarBorderColor isn't either: a colour match then serves. */
 - (void) checkToolbarEdgeFallbackControl
 {
   NSView *frameView = [[_toolbarWindow contentView] superview];
@@ -6357,6 +6361,8 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   NSUInteger counts[766];
   NSUInteger rgb[3], bg[3] = {0, 0, 0};
   NSInteger mode = 0, ownMax = 0, fallbackDistance, paletteDistance;
+  NSInteger fallbackMatches = 0;
+  BOOL paletteIsFallback = NO;
   NSColor *fallback = [[NSColor darkGrayColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   NSColor *palette = [[[GSTheme theme] toolbarBorderColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
   NSString *detail;
@@ -6393,6 +6399,18 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
       QuirkProbePixelAt (rep, x, y, rgb);
       d = labs ((long)rgb[0] - (long)bg[0]) + labs ((long)rgb[1] - (long)bg[1]) + labs ((long)rgb[2] - (long)bg[2]);
       ownMax = MAX (ownMax, d);
+      if (labs ((long)rgb[0] - lround ([fallback redComponent] * 255)) <= 12
+          && labs ((long)rgb[1] - lround ([fallback greenComponent] * 255)) <= 12
+          && labs ((long)rgb[2] - lround ([fallback blueComponent] * 255)) <= 12)
+        {
+          fallbackMatches++;
+        }
+    }
+  if (palette != nil)
+    {
+      paletteIsFallback = fabs ([palette redComponent] - [fallback redComponent]) * 255 <= 12
+        && fabs ([palette greenComponent] - [fallback greenComponent]) * 255 <= 12
+        && fabs ([palette blueComponent] - [fallback blueComponent]) * 255 <= 12;
     }
 #define EDGE_DIST(c) (labs ((long)lround ([c redComponent] * 255) - (long)bg[0]) \
   + labs ((long)lround ([c greenComponent] * 255) - (long)bg[1]) \
@@ -6404,7 +6422,10 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
     (long)x, (long)n, (unsigned long)bg[0], (unsigned long)bg[1], (unsigned long)bg[2], (long)ownMax,
     (long)fallbackDistance, (long)paletteDistance,
     (fallbackDistance >= ownMax + 30) ? [NSString stringWithFormat: @"exists, e.g. %ld", (long)((ownMax + fallbackDistance) / 2)] : @"does not exist"];
-  if (fallbackDistance >= ownMax + 30)
+  detail = [detail stringByAppendingFormat: @"; %ld pixels of darkGray's colour in the column, toolbarBorderColor %@ darkGray",
+    (long)fallbackMatches, paletteIsFallback ? @"is" : @"isn't"];
+  if (fallbackDistance >= ownMax + 30
+      || (fallbackMatches == 0 && paletteIsFallback == NO))
     [self pass: @"toolbar-edge-fallback-control" detail: detail];
   else
     [self fail: @"toolbar-edge-fallback-control" detail: detail];
