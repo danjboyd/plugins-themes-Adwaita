@@ -4152,6 +4152,25 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   [window orderOut: nil];
   detail = [NSString stringWithFormat: @"red: %@ just outside, button %@; white: %@ at its edge, %@ inside",
     QuirkProbeHex (outside), QuirkProbeHex (button), QuirkProbeHex (ring), QuirkProbeHex (inside)];
+  /* In the dark style libadwaita's ring is its light foreground at 10%,
+     so on white it's white (1.7.6: colorswatch.light > overlay, inset 1px
+     of --view-fg-color at 10%): there the white swatch must instead stand
+     out from the button round it. */
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      NSUInteger beside[3];
+      long apart;
+
+      QuirkProbePixelAt (rep, MAX (0, swatch.minX - 3), midY, beside);
+      apart = (long)inside[0] - (long)beside[0];
+      detail = [detail stringByAppendingFormat: @"; dark: ring the foreground at 10%% (white on white, as libadwaita's), "
+        @"white %ld above the button %@ beside it", apart, QuirkProbeHex (beside)];
+      if (swatch.count > 0 && redStep <= 6 && whiteStep >= 0 && whiteStep <= 4 && apart >= 100)
+        [self pass: @"colorwell-swatch-edge" detail: detail];
+      else
+        [self fail: @"colorwell-swatch-edge" detail: detail];
+      return;
+    }
   if (swatch.count > 0 && redStep <= 6 && whiteStep >= 5 && whiteStep <= 40)
     {
       [self pass: @"colorwell-swatch-edge" detail: detail];
