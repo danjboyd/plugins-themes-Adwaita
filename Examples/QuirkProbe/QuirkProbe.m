@@ -8565,6 +8565,188 @@ QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger refere
   [window orderOut: nil];
 }
 
+/* F-M1 beyond the keyboard-opened short pop-up: (a) a long pop-up that
+   scrolls, opened by Space: Down steps over what can't be chosen and the
+   row it lands on is in view; (b) a pop-up opened by a click (its menu
+   stays open, libs-gui's tracking loop running): arrow keys arriving
+   then, through the application's event queue. */
+static NSPopUpButton *QuirkProbeMousePopUp;
+static NSMutableArray *QuirkProbeMouseSteps;
+static NSInteger QuirkProbeMouseStep;
+
+- (void) checkPopUpKeysScrolled
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Long"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSMenuView *menuView;
+  NSMutableArray *steps = [NSMutableArray array];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSInteger i, presses = 0, last = 0;
+
+  [popUp setAutoenablesItems: NO];
+  for (i = 0; i < 60; i++)
+    [popUp addItemWithTitle: [NSString stringWithFormat: @"Item %ld", (long)i]];
+  /* Unusable rows past the first screenful and at the boundary. */
+  [[popUp itemAtIndex: 30] setEnabled: NO];
+  [[popUp itemAtIndex: 31] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 45];
+  /* Now 61 rows: Item 58 (row 59) disabled, Item 59 (row 60) last. */
+  [[popUp itemAtIndex: 59] setEnabled: NO];
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @" "
+                charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+  menuView = [[popUp menu] menuRepresentation];
+  if ([[menuView window] isVisible] == NO)
+    {
+      [self skip: @"popup-keys-scrolled" detail: @"Space didn't open the pop-up"];
+      [window orderOut: nil];
+      return;
+    }
+  [menuView setHighlightedItemIndex: 0];
+  /* Down until the highlight stops moving (at most 80 presses). */
+  while (presses < 80)
+    {
+      NSInteger index;
+      NSMenuItem *item;
+      NSRect row, visible;
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: down
+                    charactersIgnoringModifiers: down isARepeat: NO keyCode: 116]];
+      presses++;
+      index = [menuView highlightedItemIndex];
+      if (index == last)
+        break;
+      item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+      if (item == nil || [item isSeparatorItem] || [item isEnabled] == NO)
+        [bad addObject: [NSString stringWithFormat: @"landed on unusable row %ld", (long)index]];
+      /* In view: the row, in screen coordinates, inside the menu window's
+         frame and the screen. */
+      row = [menuView convertRect: [menuView rectOfItemAtIndex: index] toView: nil];
+      row.origin = [[menuView window] convertBaseToScreen: row.origin];
+      visible = NSIntersectionRect ([[menuView window] frame], [[[menuView window] screen] visibleFrame]);
+      if (NSContainsRect (NSInsetRect (visible, -1, -1), row) == NO)
+        [bad addObject: [NSString stringWithFormat: @"row %ld out of view (%@ not in %@)", (long)index,
+          NSStringFromRect (row), NSStringFromRect (visible)]];
+      if (index == 29 || index == 32 || index == 44 || index == 46 || index == 58 || index == 60)
+        [steps addObject: [NSString stringWithFormat: @"%ld", (long)index]];
+      last = index;
+    }
+  [steps addObject: [NSString stringWithFormat: @"stopped at %ld after %ld presses", (long)last, (long)presses]];
+  if (last != 60)
+    [bad addObject: [NSString stringWithFormat: @"stopped at %ld, wanted 60 (the last row)", (long)last]];
+  if ([steps containsObject: @"58"] == NO || [steps containsObject: @"60"] == NO)
+    [bad addObject: @"didn't pass 58 and 60"];
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @"\e"
+                charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"61 rows: 30-31 disabled, separator at 45, 59 disabled; passed %@ (want 29, 32, 44, 46, 58, 60, each in view); menu window %@",
+      [steps componentsJoinedByString: @", "], NSStringFromRect ([[menuView window] frame])];
+    if ([bad count] > 0)
+      [self fail: @"popup-keys-scrolled" detail: [NSString stringWithFormat: @"%@ [%@]", [bad componentsJoinedByString: @"; "], detail]];
+    else
+      [self pass: @"popup-keys-scrolled" detail: detail];
+  }
+  [window orderOut: nil];
+}
+
+/* Runs in the tracking loop of a click-opened pop-up: each tick posts the
+   next key to the application's queue and records where the highlight
+   went after the previous one; the last closes the menu with a click
+   outside it. */
+- (void) popUpMouseTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = [[QuirkProbeMousePopUp menu] menuRepresentation];
+  NSWindow *window = [QuirkProbeMousePopUp window];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+  NSArray *keys = [NSArray arrayWithObjects: down, down, down, up, nil];
+
+  if (QuirkProbeMouseStep > 0)
+    [QuirkProbeMouseSteps addObject: [NSString stringWithFormat: @"%@ %ld",
+      [keys objectAtIndex: QuirkProbeMouseStep - 1] == down ? @"Down" : @"Up", (long)[menuView highlightedItemIndex]]];
+  else
+    [QuirkProbeMouseSteps addObject: [NSString stringWithFormat: @"open %@ %ld",
+      [[menuView window] isVisible] ? @"shown" : @"not shown", (long)[menuView highlightedItemIndex]]];
+  if (QuirkProbeMouseStep < (NSInteger)[keys count])
+    {
+      NSString *key = [keys objectAtIndex: QuirkProbeMouseStep];
+
+      [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                     windowNumber: [[menuView window] windowNumber] context: nil characters: key
+                      charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]
+               atStart: NO];
+      QuirkProbeMouseStep++;
+      [self after: 0.2 perform: @selector(popUpMouseTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  /* Close: a click in the pop-up's window, clear of the menu. */
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+- (void) checkPopUpKeysMouseOpened
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Click"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSRect inWindow;
+  NSEvent *click;
+  NSString *detail;
+  NSArray *want = [NSArray arrayWithObjects: @"Down 3", @"Down 3", @"Down 3", @"Up 0", nil];
+  BOOL ok;
+
+  [popUp setAutoenablesItems: NO];
+  [popUp addItemsWithTitles: [NSArray arrayWithObjects: @"Alpha", @"Bravo", @"Delta", @"Echo", nil]];
+  [[popUp itemAtIndex: 1] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 2];
+  [[popUp itemAtIndex: 4] setEnabled: NO];
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  inWindow = [popUp convertRect: [popUp bounds] toView: nil];
+  QuirkProbeMousePopUp = popUp;
+  ASSIGN (QuirkProbeMouseSteps, [NSMutableArray array]);
+  QuirkProbeMouseStep = 0;
+  click = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (NSMidX (inWindow), NSMidY (inWindow))
+                        modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber] context: nil
+                          eventNumber: 0 clickCount: 1 pressure: 1];
+  /* A click: released at once, so the menu stays open. */
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: [click locationInWindow] modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  [self after: 0.3 perform: @selector(popUpMouseTick:) mode: NSEventTrackingRunLoopMode];
+  [popUp mouseDown: click];
+  /* Keys that reached the popup only after tracking ended are processed now. */
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+  detail = [NSString stringWithFormat: @"click-opened, items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want open shown 0, Down 3, 3, 3, Up 0); first responder %@; menu open after: %@",
+    [QuirkProbeMouseSteps componentsJoinedByString: @"; "], [[window firstResponder] class],
+    [[[[popUp menu] menuRepresentation] window] isVisible] ? @"yes" : @"no"];
+  ok = [QuirkProbeMouseSteps count] == 5
+    && [[QuirkProbeMouseSteps subarrayWithRange: NSMakeRange (1, 4)] isEqualToArray: want];
+  if (ok)
+    [self pass: @"popup-keys-mouse-opened" detail: detail];
+  else
+    [self fail: @"popup-keys-mouse-opened" detail: detail];
+  [[[[popUp menu] menuRepresentation] window] orderOut: nil];
+  [window orderOut: nil];
+  QuirkProbeMousePopUp = nil;
+}
+
 /* With -GnomeThemeMenuStyle primary: a window without a toolbar shows a
    slim bar holding ☰; a window with one shows ☰ at the toolbar's end and no
    menu bar; clicking ☰ shows the main menu vertically under it. */
@@ -13666,6 +13848,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
     {
       [self checkPopUpKeys];
+      [self checkPopUpKeysScrolled];
+      [self checkPopUpKeysMouseOpened];
       [self finish];
       return;
     }
