@@ -138,9 +138,12 @@ GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
    action made to its sender is copied to the original only when the
    original is still in that menu and its own state didn't change during
    the action (the app's change wins). Validation, disabled items (no
-   action is sent) and a dismissed menu change nothing. The links and the
-   observers end when ☰ is done: after tracking, or after the item Return
-   chose has run. */
+   action is sent) and a dismissed menu change nothing.
+
+   Each opening has its own links. Only ☰ itself and, when Return chose an
+   item, the queued run of that item hold them: the links and observers
+   end when the last of those lets go, whether the item runs, is cancelled
+   or ☰ opens again before it runs. */
 @interface GnomeThemePrimaryMenuLink : NSObject
 {
 @public
@@ -171,8 +174,9 @@ GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
 - (void) stop;
 @end
 
+/* The links of the ☰ being copied and tracked (not retained: ☰ holds
+   them), or nil. */
 static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
-static BOOL GnomeThemePrimaryStateSyncAwaitsChosen = NO;
 
 @implementation GnomeThemePrimaryMenuStateSync
 
@@ -248,6 +252,8 @@ static BOOL GnomeThemePrimaryStateSyncAwaitsChosen = NO;
 
 - (void) dealloc
 {
+  /* The last holder let go: ☰ without a chosen item, or that item's run
+     (done or cancelled). */
   [[NSNotificationCenter defaultCenter] removeObserver: self];
   RELEASE (_links);
   [super dealloc];
@@ -255,20 +261,25 @@ static BOOL GnomeThemePrimaryStateSyncAwaitsChosen = NO;
 
 @end
 
-static void
-GnomeThemePrimaryStateSyncEnd (void)
+/* An item Return chose, queued to run once its menu has closed, with the
+   links of the ☰ it came from (nil for other menus). The run loop holds
+   it until it runs or is cancelled. */
+@interface GnomeThemeChosenRun : NSObject
 {
-  GnomeThemePrimaryStateSyncAwaitsChosen = NO;
-  [GnomeThemePrimaryStateSync stop];
-  DESTROY (GnomeThemePrimaryStateSync);
+@public
+  NSMenuItem *item;
+  GnomeThemePrimaryMenuStateSync *sync;
 }
+@end
 
-static void
-GnomeThemePrimaryStateSyncBegin (void)
+@implementation GnomeThemeChosenRun
+- (void) dealloc
 {
-  GnomeThemePrimaryStateSyncEnd ();
-  GnomeThemePrimaryStateSync = [GnomeThemePrimaryMenuStateSync new];
+  RELEASE (item);
+  RELEASE (sync);
+  [super dealloc];
 }
+@end
 
 static NSMenu *
 GnomeThemeCopyPrimaryMenu(void)
@@ -607,7 +618,7 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 
 @interface GnomeThemeMenuEscape : NSObject
 + (void) closeMenuOnEscape: (NSTimer *)timer;
-+ (void) runChosenItem: (NSMenuItem *)item;
++ (void) runChosen: (GnomeThemeChosenRun *)run;
 @end
 
 @implementation GnomeThemeMenuEscape
@@ -631,16 +642,15 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 }
 
 /* After the menu has closed: the item Return chose, once. */
-+ (void) runChosenItem: (NSMenuItem *)item
++ (void) runChosen: (GnomeThemeChosenRun *)run
 {
-  NSMenu *menu = [item menu];
-  NSInteger index = [menu indexOfItem: item];
-  BOOL ends = GnomeThemePrimaryStateSyncAwaitsChosen;
+  NSMenu *menu = [run->item menu];
+  NSInteger index = [menu indexOfItem: run->item];
 
   if (index >= 0)
     [menu performActionForItemAtIndex: index];
-  if (ends)
-    GnomeThemePrimaryStateSyncEnd ();
+  /* Done with its ☰'s links, whoever else still holds the run. */
+  [run->sync stop];
 }
 
 @end
@@ -864,18 +874,28 @@ GnomeThemeOpenPrimaryMenuFromKeyboard (NSWindow *window)
 {
   NSMenu *primary;
   NSRect button = [self convertRect: [self buttonRect] toView: nil];
+  GnomeThemePrimaryMenuStateSync *outer = GnomeThemePrimaryStateSync;
+  GnomeThemePrimaryMenuStateSync *sync = [GnomeThemePrimaryMenuStateSync new];
 
-  GnomeThemePrimaryStateSyncBegin ();
-  primary = GnomeThemeCopyPrimaryMenu ();
-  if ([primary numberOfItems] > 0)
+  GnomeThemePrimaryStateSync = sync;
+  NS_DURING
     {
-      GnomeThemeTrackMenu (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
-                           YES);
+      primary = GnomeThemeCopyPrimaryMenu ();
+      if ([primary numberOfItems] > 0)
+        {
+          GnomeThemeTrackMenu (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
+                               YES);
+        }
     }
-  /* The item Return chose runs after this (see -runChosenItem:): the
-     links stay until it has. */
-  if (GnomeThemePrimaryStateSyncAwaitsChosen == NO)
-    GnomeThemePrimaryStateSyncEnd ();
+  NS_HANDLER
+    GnomeThemePrimaryStateSync = outer;
+    RELEASE (sync);
+    [localException raise];
+  NS_ENDHANDLER
+  GnomeThemePrimaryStateSync = outer;
+  /* An item Return chose holds the links until it has run (see
+     -runChosen:); otherwise they end here. */
+  RELEASE (sync);
 }
 
 /* As a GTK menu button: pressed while the pointer is on it, and the menu
@@ -1560,14 +1580,19 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
         {
           /* Run once the menu has closed (☰ and context menus close
              after tracking returns), in the mode the window runs in. */
-          if (GnomeThemePrimaryStateSync != nil)
-            GnomeThemePrimaryStateSyncAwaitsChosen = YES;
-          [[NSRunLoop currentRunLoop] performSelector: @selector(runChosenItem:)
+          /* Not autoreleased: only the run loop holds it, so a cancelled
+             run lets the links go at once. */
+          GnomeThemeChosenRun *run = [GnomeThemeChosenRun new];
+
+          run->item = RETAIN (GnomeThemeKeyChosenItem);
+          run->sync = RETAIN (GnomeThemePrimaryStateSync);
+          [[NSRunLoop currentRunLoop] performSelector: @selector(runChosen:)
                                                target: [GnomeThemeMenuEscape class]
-                                             argument: GnomeThemeKeyChosenItem
+                                             argument: run
                                                 order: 0
                                                 modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
                                                                 NSModalPanelRunLoopMode, nil]];
+          RELEASE (run);
           DESTROY (GnomeThemeKeyChosenItem);
         }
     }
