@@ -153,6 +153,75 @@
   .adw-card-success { background-color: -tr-system(calloutSuccessColor, Canvas); }
   .adw-card-warning { background-color: -tr-system(calloutWarningColor, -tr-warning-background); }
   .adw-card-error { background-color: -tr-system(calloutErrorColor, Canvas); }
+  /* Trellis tone= (0.13.5): a tint by default (as libadwaita's tinted
+     pills and callout cards), the solid for emphasis="strong", a 1.5px
+     ring for "outline" (it carries meaning, so it stays visible), nothing
+     but the role's own look for "quiet"; pattern="paused" hatches in the
+     tint's text colour. The colours are the --tr-state-* tokens above. */
+  .adw-tag.tr-tone-neutral, .adw-badge.tr-tone-neutral, .adw-banner.tr-tone-neutral, .adw-list-row.tr-tone-neutral, .adw-card.tr-tone-neutral { background-color: var(--tr-state-neutral-tint); }
+  .tr-tone-neutral .adw-tag-label, .tr-tone-neutral .adw-badge-label, .tr-tone-neutral .adw-banner-title, .tr-tone-neutral .adw-banner-text { color: var(--tr-state-neutral-tint-text); }
+  .adw-tag.tr-tone-neutral.tr-emphasis-strong, .adw-badge.tr-tone-neutral.tr-emphasis-strong, .adw-banner.tr-tone-neutral.tr-emphasis-strong, .adw-list-row.tr-tone-neutral.tr-emphasis-strong, .adw-card.tr-tone-neutral.tr-emphasis-strong { background-color: var(--tr-state-neutral); }
+  .tr-tone-neutral.tr-emphasis-strong .adw-tag-label, .tr-tone-neutral.tr-emphasis-strong .adw-badge-label, .tr-tone-neutral.tr-emphasis-strong .adw-banner-title, .tr-tone-neutral.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-neutral-text); }
+  .tr-tone-neutral.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-neutral); }
+  .tr-tone-neutral.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-neutral.tr-pattern-paused { -tr-hatch: var(--tr-state-neutral-tint-text) 8px 2px 35%; }
+  .tr-tone-neutral.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-neutral-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-info, .adw-badge.tr-tone-info, .adw-banner.tr-tone-info, .adw-list-row.tr-tone-info, .adw-card.tr-tone-info { background-color: var(--tr-state-info-tint); }
+  .tr-tone-info .adw-tag-label, .tr-tone-info .adw-badge-label, .tr-tone-info .adw-banner-title, .tr-tone-info .adw-banner-text { color: var(--tr-state-info-tint-text); }
+  .adw-tag.tr-tone-info.tr-emphasis-strong, .adw-badge.tr-tone-info.tr-emphasis-strong, .adw-banner.tr-tone-info.tr-emphasis-strong, .adw-list-row.tr-tone-info.tr-emphasis-strong, .adw-card.tr-tone-info.tr-emphasis-strong { background-color: var(--tr-state-info); }
+  .tr-tone-info.tr-emphasis-strong .adw-tag-label, .tr-tone-info.tr-emphasis-strong .adw-badge-label, .tr-tone-info.tr-emphasis-strong .adw-banner-title, .tr-tone-info.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-info-text); }
+  .tr-tone-info.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-info); }
+  .tr-tone-info.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-info.tr-pattern-paused { -tr-hatch: var(--tr-state-info-tint-text) 8px 2px 35%; }
+  .tr-tone-info.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-info-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-accent, .adw-badge.tr-tone-accent, .adw-banner.tr-tone-accent, .adw-list-row.tr-tone-accent, .adw-card.tr-tone-accent { background-color: var(--tr-state-accent-tint); }
+  .tr-tone-accent .adw-tag-label, .tr-tone-accent .adw-badge-label, .tr-tone-accent .adw-banner-title, .tr-tone-accent .adw-banner-text { color: var(--tr-state-accent-tint-text); }
+  .adw-tag.tr-tone-accent.tr-emphasis-strong, .adw-badge.tr-tone-accent.tr-emphasis-strong, .adw-banner.tr-tone-accent.tr-emphasis-strong, .adw-list-row.tr-tone-accent.tr-emphasis-strong, .adw-card.tr-tone-accent.tr-emphasis-strong { background-color: var(--tr-state-accent); }
+  .tr-tone-accent.tr-emphasis-strong .adw-tag-label, .tr-tone-accent.tr-emphasis-strong .adw-badge-label, .tr-tone-accent.tr-emphasis-strong .adw-banner-title, .tr-tone-accent.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-accent-text); }
+  .tr-tone-accent.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-accent); }
+  .tr-tone-accent.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-accent.tr-pattern-paused { -tr-hatch: var(--tr-state-accent-tint-text) 8px 2px 35%; }
+  .tr-tone-accent.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-accent-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-success, .adw-badge.tr-tone-success, .adw-banner.tr-tone-success, .adw-list-row.tr-tone-success, .adw-card.tr-tone-success { background-color: var(--tr-state-success-tint); }
+  .tr-tone-success .adw-tag-label, .tr-tone-success .adw-badge-label, .tr-tone-success .adw-banner-title, .tr-tone-success .adw-banner-text { color: var(--tr-state-success-tint-text); }
+  .adw-tag.tr-tone-success.tr-emphasis-strong, .adw-badge.tr-tone-success.tr-emphasis-strong, .adw-banner.tr-tone-success.tr-emphasis-strong, .adw-list-row.tr-tone-success.tr-emphasis-strong, .adw-card.tr-tone-success.tr-emphasis-strong { background-color: var(--tr-state-success); }
+  .tr-tone-success.tr-emphasis-strong .adw-tag-label, .tr-tone-success.tr-emphasis-strong .adw-badge-label, .tr-tone-success.tr-emphasis-strong .adw-banner-title, .tr-tone-success.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-success-text); }
+  .tr-tone-success.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-success); }
+  .tr-tone-success.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-success.tr-pattern-paused { -tr-hatch: var(--tr-state-success-tint-text) 8px 2px 35%; }
+  .tr-tone-success.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-success-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-warning, .adw-badge.tr-tone-warning, .adw-banner.tr-tone-warning, .adw-list-row.tr-tone-warning, .adw-card.tr-tone-warning { background-color: var(--tr-state-warning-tint); }
+  .tr-tone-warning .adw-tag-label, .tr-tone-warning .adw-badge-label, .tr-tone-warning .adw-banner-title, .tr-tone-warning .adw-banner-text { color: var(--tr-state-warning-tint-text); }
+  .adw-tag.tr-tone-warning.tr-emphasis-strong, .adw-badge.tr-tone-warning.tr-emphasis-strong, .adw-banner.tr-tone-warning.tr-emphasis-strong, .adw-list-row.tr-tone-warning.tr-emphasis-strong, .adw-card.tr-tone-warning.tr-emphasis-strong { background-color: var(--tr-state-warning); }
+  .tr-tone-warning.tr-emphasis-strong .adw-tag-label, .tr-tone-warning.tr-emphasis-strong .adw-badge-label, .tr-tone-warning.tr-emphasis-strong .adw-banner-title, .tr-tone-warning.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-warning-text); }
+  .tr-tone-warning.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-warning); }
+  .tr-tone-warning.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-warning.tr-pattern-paused { -tr-hatch: var(--tr-state-warning-tint-text) 8px 2px 35%; }
+  .tr-tone-warning.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-warning-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-error, .adw-badge.tr-tone-error, .adw-banner.tr-tone-error, .adw-list-row.tr-tone-error, .adw-card.tr-tone-error { background-color: var(--tr-state-error-tint); }
+  .tr-tone-error .adw-tag-label, .tr-tone-error .adw-badge-label, .tr-tone-error .adw-banner-title, .tr-tone-error .adw-banner-text { color: var(--tr-state-error-tint-text); }
+  .adw-tag.tr-tone-error.tr-emphasis-strong, .adw-badge.tr-tone-error.tr-emphasis-strong, .adw-banner.tr-tone-error.tr-emphasis-strong, .adw-list-row.tr-tone-error.tr-emphasis-strong, .adw-card.tr-tone-error.tr-emphasis-strong { background-color: var(--tr-state-error); }
+  .tr-tone-error.tr-emphasis-strong .adw-tag-label, .tr-tone-error.tr-emphasis-strong .adw-badge-label, .tr-tone-error.tr-emphasis-strong .adw-banner-title, .tr-tone-error.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-error-text); }
+  .tr-tone-error.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-error); }
+  .tr-tone-error.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-error.tr-pattern-paused { -tr-hatch: var(--tr-state-error-tint-text) 8px 2px 35%; }
+  .tr-tone-error.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-error-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-draft, .adw-badge.tr-tone-draft, .adw-banner.tr-tone-draft, .adw-list-row.tr-tone-draft, .adw-card.tr-tone-draft { background-color: var(--tr-state-draft-tint); }
+  .tr-tone-draft .adw-tag-label, .tr-tone-draft .adw-badge-label, .tr-tone-draft .adw-banner-title, .tr-tone-draft .adw-banner-text { color: var(--tr-state-draft-tint-text); }
+  .adw-tag.tr-tone-draft.tr-emphasis-strong, .adw-badge.tr-tone-draft.tr-emphasis-strong, .adw-banner.tr-tone-draft.tr-emphasis-strong, .adw-list-row.tr-tone-draft.tr-emphasis-strong, .adw-card.tr-tone-draft.tr-emphasis-strong { background-color: var(--tr-state-draft); }
+  .tr-tone-draft.tr-emphasis-strong .adw-tag-label, .tr-tone-draft.tr-emphasis-strong .adw-badge-label, .tr-tone-draft.tr-emphasis-strong .adw-banner-title, .tr-tone-draft.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-draft-text); }
+  .tr-tone-draft.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-draft); }
+  .tr-tone-draft.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-draft.tr-pattern-paused { -tr-hatch: var(--tr-state-draft-tint-text) 8px 2px 35%; }
+  .tr-tone-draft.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-draft-text) 8px 2px 35%; }
+  .adw-tag.tr-tone-attention, .adw-badge.tr-tone-attention, .adw-banner.tr-tone-attention, .adw-list-row.tr-tone-attention, .adw-card.tr-tone-attention { background-color: var(--tr-state-attention-tint); }
+  .tr-tone-attention .adw-tag-label, .tr-tone-attention .adw-badge-label, .tr-tone-attention .adw-banner-title, .tr-tone-attention .adw-banner-text { color: var(--tr-state-attention-tint-text); }
+  .adw-tag.tr-tone-attention.tr-emphasis-strong, .adw-badge.tr-tone-attention.tr-emphasis-strong, .adw-banner.tr-tone-attention.tr-emphasis-strong, .adw-list-row.tr-tone-attention.tr-emphasis-strong, .adw-card.tr-tone-attention.tr-emphasis-strong { background-color: var(--tr-state-attention); }
+  .tr-tone-attention.tr-emphasis-strong .adw-tag-label, .tr-tone-attention.tr-emphasis-strong .adw-badge-label, .tr-tone-attention.tr-emphasis-strong .adw-banner-title, .tr-tone-attention.tr-emphasis-strong .adw-banner-text { color: var(--tr-state-attention-text); }
+  .tr-tone-attention.tr-emphasis-outline { background-color: transparent; border: 1.5px solid var(--tr-state-attention); }
+  .tr-tone-attention.tr-emphasis-quiet { background-color: transparent; }
+  .tr-tone-attention.tr-pattern-paused { -tr-hatch: var(--tr-state-attention-tint-text) 8px 2px 35%; }
+  .tr-tone-attention.tr-emphasis-strong.tr-pattern-paused { -tr-hatch: var(--tr-state-attention-text) 8px 2px 35%; }
   /* A foldable row-list (Trellis 0.13.1 folded=, foldable=): a flat
      chevron after the count, as the fallback's; the whole head toggles. */
   .adw-row-list-toggle { align-self: center; width: 24px; height: 24px; margin-inline-start: -4px; }
@@ -366,17 +435,26 @@
 <component name="tag" description="A short status label on a row">
   <prop name="kind" type="enum" values="neutral, accent, warning, success, error" default="neutral"/>
   <prop name="text" type="string" default=""/>
-  <row class="adw-tag adw-tag-{kind}"><label id="tr-tag-text" class="adw-tag-label">{text}</label></row>
+  <prop name="tone" type="enum" values="none, neutral, info, accent, success, warning, error, draft, attention" default="none"/>
+  <prop name="emphasis" type="enum" values="normal, strong, quiet, outline" default="normal"/>
+  <prop name="pattern" type="enum" values="none, paused" default="none"/>
+  <row class="adw-tag adw-tag-{kind} tr-tone-{tone} tr-emphasis-{emphasis} tr-pattern-{pattern}"><label id="tr-tag-text" class="adw-tag-label">{text}</label></row>
 </component>
 
 <component name="badge" description="A count">
   <prop name="count" type="string" default=""/>
-  <row class="adw-badge"><label class="adw-badge-label">{count}</label></row>
+  <prop name="tone" type="enum" values="none, neutral, info, accent, success, warning, error, draft, attention" default="none"/>
+  <prop name="emphasis" type="enum" values="normal, strong, quiet, outline" default="normal"/>
+  <prop name="pattern" type="enum" values="none, paused" default="none"/>
+  <row class="adw-badge tr-tone-{tone} tr-emphasis-{emphasis} tr-pattern-{pattern}"><label class="adw-badge-label">{count}</label></row>
 </component>
 
 <component name="card" description="A grouped block of content">
   <prop name="kind" type="enum" values="neutral, info, success, warning, error" default="neutral"/>
-  <column class="adw-card adw-card-{kind}"><slot/></column>
+  <prop name="tone" type="enum" values="none, neutral, info, accent, success, warning, error, draft, attention" default="none"/>
+  <prop name="emphasis" type="enum" values="normal, strong, quiet, outline" default="normal"/>
+  <prop name="pattern" type="enum" values="none, paused" default="none"/>
+  <column class="adw-card adw-card-{kind} tr-tone-{tone} tr-emphasis-{emphasis} tr-pattern-{pattern}"><slot/></column>
 </component>
 
 <component name="group" description="A titled set of rows">
@@ -408,7 +486,10 @@
   <prop name="kind" type="enum" values="info, warning, error, success" default="info"/>
   <prop name="text" type="string" default=""/>
   <prop name="title" type="string" default=""/>
-  <row class="adw-banner adw-banner-{kind}">
+  <prop name="tone" type="enum" values="none, neutral, info, accent, success, warning, error, draft, attention" default="none"/>
+  <prop name="emphasis" type="enum" values="normal, strong, quiet, outline" default="normal"/>
+  <prop name="pattern" type="enum" values="none, paused" default="none"/>
+  <row class="adw-banner adw-banner-{kind} tr-tone-{tone} tr-emphasis-{emphasis} tr-pattern-{pattern}">
     <!-- AdwBanner has one line of text: a title, when given, leads it in
          bold (Trellis hides the label when it's empty). -->
     <row class="adw-banner-body">
@@ -439,7 +520,10 @@
   <prop name="unread" type="boolean" default="no"/>
   <prop name="selected" type="boolean" default="no"/>
   <prop name="action" type="string" default=""/>
-  <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected}">
+  <prop name="tone" type="enum" values="none, neutral, info, accent, success, warning, error, draft, attention" default="none"/>
+  <prop name="emphasis" type="enum" values="normal, strong, quiet, outline" default="normal"/>
+  <prop name="pattern" type="enum" values="none, paused" default="none"/>
+  <row class="adw-list-row adw-list-row-unread-{unread} adw-list-row-selected-{selected} tr-tone-{tone} tr-emphasis-{emphasis} tr-pattern-{pattern}">
     <row class="adw-list-row-start"><label class="adw-list-row-icon adw-list-row-icon-{icon}" icon="{icon}"/><slot name="start"/></row>
     <column class="adw-list-row-text"><label class="adw-list-row-title">{title}</label><label class="adw-list-row-subtitle">{subtitle}</label><row class="adw-list-row-detail"><slot name="detail"/></row></column>
     <label class="adw-list-row-meta">{meta}</label>
