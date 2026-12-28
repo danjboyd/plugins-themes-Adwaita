@@ -465,6 +465,16 @@ GnomeThemeKeyMenu (NSMenu *root)
   return active;
 }
 
+/* libs-gui's, private (the csd series' long-menu scrolling; not in every
+   libs-gui): brings a row of a menu taller than the screen into view. */
+@protocol GnomeThemePrimaryMenuScrolling
+- (void) _scrollItemToVisible: (NSInteger)index;
+@end
+
+/* A row the keys moved to: highlighted and, in a menu that scrolls,
+   brought into view, as libs-gui's and F-M1's arrows in a pop-up opened
+   from the keyboard do. The submenu goes first: libs-gui's scroll would
+   otherwise detach it and clear the highlight. */
 static void
 GnomeThemeMenuHighlight (NSMenu *menu, NSInteger index)
 {
@@ -473,6 +483,8 @@ GnomeThemeMenuHighlight (NSMenu *menu, NSInteger index)
   if ([menu attachedMenu] != nil)
     [view detachSubmenu];
   [view setHighlightedItemIndex: index];
+  if (index >= 0 && [view respondsToSelector: @selector(_scrollItemToVisible:)])
+    [(id<GnomeThemePrimaryMenuScrolling>)view _scrollItemToVisible: index];
 }
 
 
