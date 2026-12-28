@@ -8614,6 +8614,326 @@ static NSString *QuirkProbeTickHighlightAfter = nil;
   QuirkProbePostKey (@"\r", 36);
 }
 
+
+/* Goal 3020 follow-up (lead #8615045): ☰ runs an action with the copy
+   as its sender. Each case uses fresh items at the menu bar's top level
+   (or in a submenu) and chooses one with Return in ☰ (or dismisses it):
+   - sender: the action toggles [sender state]: the app's item turns on;
+   - original: the action sets the app's own item (mixed), not the sender:
+     it stays mixed;
+   - conflict: the action turns the sender on and the app's item mixed:
+     the app's change stays;
+   - validated: -validateMenuItem: sets the item it's given on (the copy),
+     the action changes nothing: the app's item stays off;
+   - disabled: -validateMenuItem: says NO: nothing runs, it stays off;
+   - cancelled: the row highlighted, then Escape: nothing runs;
+   - removed / replaced: the action takes the app's item out of the menu
+     (or puts a new one in its place), then toggles the sender: neither
+     is changed;
+   - nested: a submenu's item toggled through ☰'s submenu: the app's
+     submenu item turns on;
+   - reopen: after the sender case ☰ shows the tick for it. */
+static NSMenuItem *QuirkProbeSyncOriginal = nil;
+static NSInteger QuirkProbeSyncRuns = 0;
+static NSString *QuirkProbeSyncTitle = nil;
+static NSString *QuirkProbeSyncParent = nil;
+static BOOL QuirkProbeSyncCancel = NO;
+
+- (BOOL) validateMenuItem: (NSMenuItem *)item
+{
+  if ([[item title] isEqualToString: @"Sync disabled"])
+    return NO;
+  if ([[item title] isEqualToString: @"Sync validated"])
+    [item setState: NSOnState];
+  return YES;
+}
+
+- (void) syncToggleSender: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [sender setState: [sender state] == NSOnState ? NSOffState : NSOnState];
+}
+
+- (void) syncSetOriginal: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [QuirkProbeSyncOriginal setState: NSMixedState];
+}
+
+- (void) syncConflict: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [sender setState: NSOnState];
+  [QuirkProbeSyncOriginal setState: NSMixedState];
+}
+
+- (void) syncNothing: (id)sender
+{
+  QuirkProbeSyncRuns++;
+}
+
+- (void) syncRemove: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [[QuirkProbeSyncOriginal menu] removeItem: QuirkProbeSyncOriginal];
+  [sender setState: NSOnState];
+}
+
+- (void) syncReplace: (id)sender
+{
+  NSMenu *menu = [QuirkProbeSyncOriginal menu];
+  NSInteger index = [menu indexOfItem: QuirkProbeSyncOriginal];
+  NSMenuItem *fresh = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: [QuirkProbeSyncOriginal title]
+                                                               action: @selector(syncReplace:) keyEquivalent: @""]);
+
+  QuirkProbeSyncRuns++;
+  if (index >= 0)
+    {
+      [menu removeItemAtIndex: index];
+      [menu insertItem: fresh atIndex: index];
+    }
+  [sender setState: NSOnState];
+}
+
+- (void) syncChooseChild: (NSTimer *)timer
+{
+  NSMenuView *sub = QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle);
+
+  if (sub == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  /* From its first row (Sync first) down to it. */
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey (QuirkProbeSyncCancel ? [NSString stringWithFormat: @"%C", (unichar)0x1b] : @"\r",
+                     QuirkProbeSyncCancel ? 9 : 36);
+}
+
+/* In ☰: the row (or its submenu's), then Return (or Escape). */
+- (void) syncChoose: (NSTimer *)timer
+{
+  NSString *rowTitle = QuirkProbeSyncParent != nil ? QuirkProbeSyncParent : QuirkProbeSyncTitle;
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (rowTitle);
+  NSInteger index;
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  index = [[view menu] indexOfItemWithTitle: rowTitle];
+  [view setHighlightedItemIndex: index];
+  if (QuirkProbeSyncParent != nil)
+    {
+      /* With the keys, as a user would: Right opens it at its first row. */
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+      [self after: 0.3 perform: @selector(syncChooseChild:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  QuirkProbePostKey (QuirkProbeSyncCancel ? [NSString stringWithFormat: @"%C", (unichar)0x1b] : @"\r",
+                     QuirkProbeSyncCancel ? 9 : 36);
+}
+
+/* One case: `item` (titled `title`) added at the top level, or in a
+   submenu titled `parent`; chosen (or dismissed) in ☰. Returns the
+   original's state after, as the app sees it. */
+- (NSInteger) syncCase: (NSMenuItem *)item parent: (NSString *)parent cancel: (BOOL)cancel
+                window: (NSWindow *)window button: (NSView *)button
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenuItem *holder = nil;
+  NSInteger state;
+
+  if (parent != nil)
+    {
+      NSMenu *sub = AUTORELEASE ([[NSMenu alloc] initWithTitle: parent]);
+
+      [sub addItemWithTitle: @"Sync first" action: @selector(syncNothing:) keyEquivalent: @""];
+      [sub addItem: item];
+      holder = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: parent action: NULL keyEquivalent: @""]);
+      [holder setSubmenu: sub];
+      [mainMenu addItem: holder];
+    }
+  else
+    [mainMenu addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  ASSIGN (QuirkProbeSyncParent, parent);
+  QuirkProbeSyncCancel = cancel;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  state = [item state];
+  if (holder != nil)
+    [mainMenu removeItem: holder];
+  else
+    {
+      /* The case may have replaced it: take out whatever has its title. */
+      NSInteger index;
+
+      while ((index = [mainMenu indexOfItemWithTitle: [item title]]) >= 0)
+        [mainMenu removeItemAtIndex: index];
+    }
+  return state;
+}
+
+static NSMenuItem *
+QuirkProbeSyncItem (NSString *title, SEL action, NSInteger state)
+{
+  NSMenuItem *item = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: title action: action keyEquivalent: @""]);
+
+  /* Changed once, so libs-gui keeps a state column for it. */
+  [item setState: NSOnState];
+  [item setState: state];
+  return item;
+}
+
+static NSString *
+QuirkProbeStateName (NSInteger state)
+{
+  return state == NSOnState ? @"on" : (state == NSMixedState ? @"mixed" : @"off");
+}
+
+- (void) checkPrimaryMenuStateSync
+{
+  NSWindow *window;
+  NSView *button;
+  NSMenuItem *item;
+  NSInteger state, runs;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-state" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu State"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [window orderOut: nil];
+      [self skip: @"menu-state" detail: @"no ☰ in the window"];
+      return;
+    }
+
+#define SYNC_CHECK(ident, ok, fmt, ...) \
+  [self record: (ok) name: ident detail: [NSString stringWithFormat: fmt, __VA_ARGS__]]
+
+  item = QuirkProbeSyncItem (@"Sync toggle", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  runs = QuirkProbeSyncRuns;
+  SYNC_CHECK (@"menu-state-sender", runs == 1 && state == NSOnState,
+              @"the action toggles [sender state] (the copy): ran %ld time(s); the app's item is %@ (want on)",
+              (long)runs, QuirkProbeStateName (state));
+
+  /* Reopen: ☰'s new copy of the (now on) item shows the tick. */
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncReopenInspect:)];
+  QuirkProbeDispatchQueued ();
+  [[NSApp mainMenu] removeItem: item];
+  {
+    NSString *found = [QuirkProbeTickRows objectForKey: @"Sync toggle"];
+    long accent = 0, dark = 0, magenta = 0;
+
+    if (found != nil)
+      sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+    SYNC_CHECK (@"menu-state-reopen", state == NSOnState && accent >= 4 && dark == 0,
+                @"☰ reopened after the toggle: want the accent tick: %@", found != nil ? found : @"not shown");
+  }
+
+  item = QuirkProbeSyncItem (@"Sync original", @selector(syncSetOriginal:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-original-only", QuirkProbeSyncRuns == 1 && state == NSMixedState,
+              @"the action sets the app's own item mixed, not the sender: ran %ld; the app's item is %@ (want mixed)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync conflict", @selector(syncConflict:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-conflict", QuirkProbeSyncRuns == 1 && state == NSMixedState,
+              @"the action turns the sender on and the app's item mixed: ran %ld; the app's item is %@ (want mixed: the app's change stays)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync validated", @selector(syncNothing:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-validated", QuirkProbeSyncRuns == 1 && state == NSOffState,
+              @"-validateMenuItem: sets the copy on, the action changes nothing: ran %ld; the app's item is %@ (want off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync disabled", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-disabled", QuirkProbeSyncRuns == 0 && state == NSOffState,
+              @"a disabled item chosen: ran %ld; the app's item is %@ (want not run, off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync cancel", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: YES window: window button: button];
+  SYNC_CHECK (@"menu-state-cancelled", QuirkProbeSyncRuns == 0 && state == NSOffState,
+              @"the row highlighted, then Escape: ran %ld; the app's item is %@ (want not run, off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync remove", @selector(syncRemove:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-removed", QuirkProbeSyncRuns == 1 && state == NSOffState && [item menu] == nil,
+              @"the action takes the app's item out, then toggles the sender: ran %ld; the removed item is %@ (want off), in a menu: %@",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state), [item menu] != nil ? @"yes" : @"no");
+
+  item = QuirkProbeSyncItem (@"Sync replace", @selector(syncReplace:), NSOffState);
+  {
+    NSInteger freshState = -9;
+
+    /* The new item is looked up before syncCase: takes it out. */
+    [[NSApp mainMenu] addItem: item];
+    ASSIGN (QuirkProbeSyncOriginal, item);
+    ASSIGN (QuirkProbeSyncTitle, [item title]);
+    DESTROY (QuirkProbeSyncParent);
+    QuirkProbeSyncCancel = NO;
+    QuirkProbeSyncRuns = 0;
+    QuirkProbeDropStaleKeys ();
+    [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
+    QuirkProbeDispatchQueued ();
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+    {
+      NSInteger index = [[NSApp mainMenu] indexOfItemWithTitle: @"Sync replace"];
+      NSMenuItem *fresh = index >= 0 ? (NSMenuItem *)[[NSApp mainMenu] itemAtIndex: index] : nil;
+
+      freshState = fresh != nil ? [fresh state] : -9;
+      SYNC_CHECK (@"menu-state-replaced", QuirkProbeSyncRuns == 1 && [item state] == NSOffState && fresh != item && freshState == NSOffState,
+                  @"the action puts a new item in the app's item's place, then toggles the sender: ran %ld; old %@, new %@ (want both off)",
+                  (long)QuirkProbeSyncRuns, QuirkProbeStateName ([item state]), fresh != nil ? QuirkProbeStateName (freshState) : @"missing");
+      while ((index = [[NSApp mainMenu] indexOfItemWithTitle: @"Sync replace"]) >= 0)
+        [[NSApp mainMenu] removeItemAtIndex: index];
+    }
+  }
+
+  item = QuirkProbeSyncItem (@"Sync child", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: @"Sync menu" cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-nested", QuirkProbeSyncRuns == 1 && state == NSOnState,
+              @"a submenu's item toggled through ☰'s submenu: ran %ld; the app's item is %@ (want on)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+#undef SYNC_CHECK
+
+  DESTROY (QuirkProbeSyncOriginal);
+  [window orderOut: nil];
+}
+
+- (void) syncReopenInspect: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Sync toggle");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Sync toggle");
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
 - (void) checkPrimaryMenuTickStates
 {
   NSMenu *mainMenu = [NSApp mainMenu];
@@ -14310,6 +14630,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     {
       [self checkPrimaryMenuTicks];
       [self checkPrimaryMenuTickStates];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly menu-state: ☰'s copies as an action's sender (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-state"])
+    {
+      [self checkPrimaryMenuStateSync];
       [self finish];
       return;
     }
