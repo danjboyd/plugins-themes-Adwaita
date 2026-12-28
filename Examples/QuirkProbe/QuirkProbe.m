@@ -8609,8 +8609,20 @@ static NSString *QuirkProbeTickHighlightAfter = nil;
       QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
       return;
     }
-  /* The keys' row, then Return (F-M3 runs it after the menu closes). */
-  [view setHighlightedItemIndex: [[view menu] indexOfItemWithTitle: @"Tick toggle"]];
+  /* Down to the row with the keys, then Return (F-M3 runs it after the
+     menu closes). Set directly, the highlight raced libs-gui's tracking,
+     which gives it to the pointer until a key is pressed. */
+  {
+    NSInteger index = [[view menu] indexOfItemWithTitle: @"Tick toggle"], k;
+
+    for (k = 0; k <= index; k++)
+      {
+        NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+        if ([row isSeparatorItem] == NO && [row isEnabled])
+          QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+      }
+  }
   QuirkProbePostKey (@"\r", 36);
 }
 
