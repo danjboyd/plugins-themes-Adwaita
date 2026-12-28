@@ -10223,6 +10223,413 @@ QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
     }
 }
 
+/* Goal 3020: a long ☰ menu (taller than the screen), walked with the
+   keys. ☰ shows copies of the menu bar's items, so the probe gives the
+   application a menu bar of its own (see -primaryLongMenu): 30 menus,
+   then loose rows with disabled ones and a separator, as GSTheme files
+   them under the application item. In ☰ (not a pop-up's list) the keys
+   wrap and skip what can't be chosen; a walk of 64 Down from nothing
+   highlighted wraps once, and 64 Up comes back past the top: the ends
+   are worked out from ☰ as shown, and both wraps must scroll. Opened by a
+   click on ☰ (the pointer on ☰) or by Space with ☰ focused (the pointer
+   parked away from the screen's edges, and it must be off the menu). After each key the
+   highlighted row must be in view. Escape then closes it with nothing
+   chosen. */
+static NSInteger QuirkProbePrimaryLongChosen = 0;
+static NSInteger QuirkProbePrimaryLongPhase = 0;
+static BOOL QuirkProbePrimaryLongStillOpen = NO;
+static BOOL QuirkProbePrimaryLongPointerOnMenu = NO;
+static NSMutableArray *QuirkProbePrimaryLongNotes;
+static NSMutableArray *QuirkProbePrimaryLongUsable;   /* ☰'s rows as shown: NSNumber YES when one can be chosen */
+static NSString *QuirkProbePrimaryLongLayout;
+static BOOL QuirkProbePrimaryLongSubOK = NO;
+static NSInteger QuirkProbePrimaryLongTarget = -1;   /* Menu 25's row in ☰ */
+static BOOL QuirkProbePrimaryLongBackOK = NO;
+
+static NSMenuView *
+QuirkProbeLongVisibleMenuView (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+
+static void
+QuirkProbePrimaryLongKey (unichar c, unsigned short code)
+{
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", c], code);
+}
+
+- (void) notePrimaryLongChosen: (id)sender
+{
+  QuirkProbePrimaryLongChosen++;
+}
+
+- (NSMenu *) primaryLongMenu
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Long"]);
+  NSString *appTitle = [[[NSBundle mainBundle] localizedInfoDictionary] objectForKey: @"ApplicationName"];
+  NSMenu *appMenu;
+  NSMenuItem *appItem;
+  NSInteger i;
+
+  /* The application item first, as GSTheme's -organizeMenu: wants
+     (without one it makes one from another item with a submenu). ☰ lists
+     its items last, after a separator; one disabled item. */
+  if (appTitle == nil)
+    appTitle = [[NSProcessInfo processInfo] processName];
+  appMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: appTitle]);
+  [appMenu addItemWithTitle: @"App item" action: NULL keyEquivalent: @""];
+  appItem = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: appTitle action: NULL keyEquivalent: @""]);
+  [appItem setSubmenu: appMenu];
+  [menu addItem: appItem];
+
+  /* Top level: Menu 0-29, each with a submenu (Child n), as an app's
+     File, Edit, ... ☰ lists them first. */
+  for (i = 0; i < 30; i++)
+    {
+      NSString *title = [NSString stringWithFormat: @"Menu %ld", (long)i];
+      NSMenu *sub = AUTORELEASE ([[NSMenu alloc] initWithTitle: title]);
+      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle: title action: NULL keyEquivalent: @""];
+
+      [sub addItemWithTitle: [NSString stringWithFormat: @"Child %ld", (long)i]
+                     action: @selector(notePrimaryLongChosen:) keyEquivalent: @""];
+      [item setSubmenu: sub];
+      [menu addItem: item];
+      RELEASE (item);
+    }
+  /* Loose items, which GSTheme moves into the application item: Row 0-30,
+     0, 15, 16 and 30 disabled (no action: ☰'s copy validates them), a
+     separator after Row 21. */
+  for (i = 0; i <= 30; i++)
+    {
+      NSString *title = [NSString stringWithFormat: @"Row %ld", (long)i];
+      SEL action = (i == 0 || i == 15 || i == 16 || i == 30) ? NULL : @selector(notePrimaryLongChosen:);
+      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle: title action: action keyEquivalent: @""];
+
+      [menu addItem: item];
+      RELEASE (item);
+      if (i == 21)
+        [menu addItem: [NSMenuItem separatorItem]];
+    }
+  return menu;
+}
+
+/* The walk, in the tracking loop: record, key, again; then Escape. */
+- (void) primaryLongTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = QuirkProbeLongVisibleMenuView (@"Row 29");
+
+  if (menuView == nil)
+    {
+      [QuirkProbeLongSteps addObject: @"closed"];
+      QuirkProbePrimaryLongKey (0x1b, 9);
+      return;
+    }
+  if (QuirkProbeLongStep == 0)
+    {
+      NSInteger index = [menuView highlightedItemIndex];
+
+      QuirkProbePrimaryLongPointerOnMenu = NSPointInRect ([NSEvent mouseLocation], [[menuView window] frame]);
+      {
+        NSMenu *shown = [menuView menu];
+        NSInteger k;
+
+        ASSIGN (QuirkProbePrimaryLongUsable, [NSMutableArray array]);
+        for (k = 0; k < [shown numberOfItems]; k++)
+          {
+            NSMenuItem *it = (NSMenuItem *)[shown itemAtIndex: k];
+
+            [QuirkProbePrimaryLongUsable addObject: [NSNumber numberWithBool: [it isSeparatorItem] == NO && [it isEnabled]]];
+          }
+        ASSIGN (QuirkProbePrimaryLongLayout, ([NSString stringWithFormat: @"%ld rows, first %@, last %@, menu window %@, screen %@",
+          (long)[shown numberOfItems], [(NSMenuItem *)[shown itemAtIndex: 0] title],
+          [(NSMenuItem *)[shown itemAtIndex: [shown numberOfItems] - 1] title],
+          NSStringFromRect ([[menuView window] frame]), NSStringFromRect ([[[menuView window] screen] visibleFrame])]));
+      }
+      if (index < 0)
+        [QuirkProbeLongSteps addObject: @"-"];
+      else
+        QuirkProbeLongRecord (menuView);
+    }
+  else
+    QuirkProbeLongRecord (menuView);
+  if (QuirkProbeLongStep < 2 * QuirkProbeLongKeys)
+    {
+      BOOL down = QuirkProbeLongStep < QuirkProbeLongKeys;
+
+      QuirkProbePrimaryLongKey (down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey, down ? 116 : 111);
+      QuirkProbeLongStep++;
+      [self after: 0.05 perform: @selector(primaryLongTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  QuirkProbePrimaryLongKey (0x1b, 9);
+  [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode];
+}
+
+/* Still tracking 0.3 s after Escape: it didn't close. */
+- (void) primaryLongAfterEscape: (NSTimer *)timer
+{
+  QuirkProbePrimaryLongStillOpen = (QuirkProbeLongVisibleMenuView (@"Row 29") != nil);
+}
+
+/* The submenu: Down to Menu 25 (below the screen's first rows), Right,
+   look; Left, look; Down, look; Escape. */
+- (void) primaryLongSubTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = QuirkProbeLongVisibleMenuView (@"Row 29");
+  NSMenuView *subView = QuirkProbeLongVisibleMenuView (@"Child 25");
+
+  if (menuView == nil)
+    {
+      [QuirkProbePrimaryLongNotes addObject: @"closed"];
+      QuirkProbePrimaryLongKey (0x1b, 9);
+      return;
+    }
+  if (QuirkProbePrimaryLongTarget < 0)
+    QuirkProbePrimaryLongTarget = [[menuView menu] indexOfItemWithTitle: @"Menu 25"];
+  if (QuirkProbePrimaryLongPhase < QuirkProbePrimaryLongTarget + 1)
+    {
+      QuirkProbePrimaryLongKey (NSDownArrowFunctionKey, 116);
+      QuirkProbePrimaryLongPhase++;
+      [self after: 0.05 perform: @selector(primaryLongSubTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  switch (QuirkProbePrimaryLongPhase - (QuirkProbePrimaryLongTarget + 1))
+    {
+      case 0:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"on %ld%@", (long)index,
+            QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongKey (NSRightArrowFunctionKey, 114);
+          break;
+        }
+      case 1:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+          NSInteger target = QuirkProbePrimaryLongTarget;
+          NSRect row = [menuView convertRect: [menuView rectOfItemAtIndex: target] toView: nil];
+          NSRect subFrame = [[subView window] frame];
+          NSRect parentFrame = [[menuView window] frame];
+          CGFloat rowTop;
+
+          row.origin = [[menuView window] convertBaseToScreen: row.origin];
+          rowTop = NSMaxY (row);
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Right: submenu %@, its row %ld; parent row %ld%@; submenu top %g vs the row's top %g, left %g vs the parent's right %g (left %g)",
+            subView != nil ? @"open" : @"not open", (long)(subView != nil ? [subView highlightedItemIndex] : -9),
+            (long)index, QuirkProbeHighlightInView (menuView, target) ? @"" : @"!",
+            NSMaxY (subFrame), rowTop, NSMinX (subFrame), NSMaxX (parentFrame), NSMinX (parentFrame)]];
+          QuirkProbePrimaryLongSubOK = (subView != nil && [subView highlightedItemIndex] == 0
+            && index == target && QuirkProbeHighlightInView (menuView, target)
+            && fabs (NSMaxY (subFrame) - rowTop) <= 12
+            && (fabs (NSMinX (subFrame) - NSMaxX (parentFrame)) <= 12 || fabs (NSMaxX (subFrame) - NSMinX (parentFrame)) <= 12));
+          QuirkProbePrimaryLongKey (NSLeftArrowFunctionKey, 113);
+          break;
+        }
+      case 2:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Left: submenu %@; parent row %ld%@",
+            subView != nil ? @"still open" : @"closed", (long)index, QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongBackOK = (subView == nil && index == QuirkProbePrimaryLongTarget
+            && QuirkProbeHighlightInView (menuView, index));
+          QuirkProbePrimaryLongKey (NSDownArrowFunctionKey, 116);
+          break;
+        }
+      case 3:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Down: row %ld%@", (long)index,
+            QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongBackOK = QuirkProbePrimaryLongBackOK && index == QuirkProbePrimaryLongTarget + 1
+            && QuirkProbeHighlightInView (menuView, index);
+          QuirkProbePrimaryLongKey (0x1b, 9);
+          [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode];
+          return;
+        }
+    }
+  QuirkProbePrimaryLongPhase++;
+  [self after: 0.3 perform: @selector(primaryLongSubTick:) mode: NSEventTrackingRunLoopMode];
+}
+
+/* Opens ☰ of `window` by a click (the pointer on ☰) or Space (the pointer
+   parked at `park`), then runs `selector` in the tracking loop. A click on
+   the window closes it if nothing did within `limit` s. */
+- (void) primaryLongOpen: (NSWindow *)window byClick: (BOOL)byClick park: (NSPoint)park
+                    then: (SEL)selector limit: (NSTimeInterval)limit
+{
+  NSView *button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+  NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+  NSTimer *fallback;
+
+  QuirkProbeEscapeNeededClick = NO;
+  QuirkProbeDropStaleKeys ();
+  [self after: 0.3 perform: selector mode: NSEventTrackingRunLoopMode];
+  fallback = [NSTimer timerWithTimeInterval: limit target: self selector: @selector(keysCloseByClick:)
+                                   userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  if (byClick)
+    {
+      NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                      windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1];
+
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point] onScreen: [[window screen] screenNumber]];
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+               atStart: NO];
+      [button mouseDown: click];
+    }
+  else
+    {
+      [GSCurrentServer () setMouseLocation: park onScreen: [[window screen] screenNumber]];
+      [window makeFirstResponder: button];
+      [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                        timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                       characters: @" " charactersIgnoringModifiers: @" "
+                                        isARepeat: NO keyCode: 65]];
+    }
+  [fallback invalidate];
+  QuirkProbeDispatchQueued ();
+  QuirkProbeDropStaleKeys ();
+}
+
+/* Where the keys should end in ☰ as shown: they wrap and skip what
+   can't be chosen; the first Down from nothing goes to the first row. */
+static NSInteger
+QuirkProbePrimaryLongExpect (NSInteger from, NSInteger step, NSInteger keys)
+{
+  NSInteger count = [QuirkProbePrimaryLongUsable count], index = from, k, n;
+
+  for (k = 0; k < keys; k++)
+    {
+      for (n = 0; n < count; n++)
+        {
+          index = (index < 0 && step > 0) ? 0 : (index < 0 ? count - 1 : (index + step + count) % count);
+          if ([[QuirkProbePrimaryLongUsable objectAtIndex: index] boolValue])
+            break;
+        }
+    }
+  return index;
+}
+
+static BOOL
+QuirkProbePrimaryLongUnusable (NSInteger index)
+{
+  return index < 0 || index >= (NSInteger)[QuirkProbePrimaryLongUsable count]
+    || [[QuirkProbePrimaryLongUsable objectAtIndex: index] boolValue] == NO;
+}
+
+- (void) checkPrimaryMenuLong
+{
+  NSMenu *original;
+  NSWindow *window;
+  NSRect screen;
+  NSPoint park;
+  int mode;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"primary-long" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  original = RETAIN ([NSApp mainMenu]);
+  [NSApp setMainMenu: [self primaryLongMenu]];
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Long ☰"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  screen = [[window screen] frame];
+  park = NSMakePoint (NSMaxX (screen) - 180, NSMidY (screen));
+  if (QuirkProbePrimaryButtonIn ([[window contentView] superview]) == nil)
+    {
+      [self skip: @"primary-long" detail: @"no ☰ in the window"];
+      [window orderOut: nil];
+      [NSApp setMainMenu: original];
+      RELEASE (original);
+      return;
+    }
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 0);
+      NSString *name = byClick ? @"primary-long-click" : @"primary-long-space";
+      NSInteger downEnd, upEnd, bad = 0, i, wantDown, wantUp;
+      NSString *summary, *detail;
+
+      ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+      QuirkProbeLongStep = 0;
+      QuirkProbeLongOut = 0;
+      QuirkProbePrimaryLongChosen = 0;
+      QuirkProbePrimaryLongStillOpen = NO;
+      QuirkProbePrimaryLongPointerOnMenu = NO;
+      [self primaryLongOpen: window byClick: byClick park: park then: @selector(primaryLongTick:) limit: 15];
+      for (i = 1; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+        {
+          NSString *step = [QuirkProbeLongSteps objectAtIndex: i];
+          NSInteger index = [step integerValue];
+
+          if ([step isEqualToString: @"closed"] || QuirkProbePrimaryLongUnusable (index))
+            bad++;
+        }
+      summary = QuirkProbeLongSummary (QuirkProbeLongSteps, &downEnd, &upEnd);
+      wantDown = QuirkProbePrimaryLongExpect (-1, 1, QuirkProbeLongKeys);
+      wantUp = QuirkProbePrimaryLongExpect (wantDown, -1, QuirkProbeLongKeys);
+      detail = [NSString stringWithFormat: @"%@; want Down 64 to wrap to %ld, Up 64 back to %ld, every step in view, none on an unusable row (%ld were), Escape to close (%@), nothing chosen (%ld); pointer %@: %@",
+        QuirkProbePrimaryLongLayout, (long)wantDown, (long)wantUp, (long)bad, QuirkProbePrimaryLongStillOpen || QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did",
+        (long)QuirkProbePrimaryLongChosen, QuirkProbePrimaryLongPointerOnMenu ? @"on the menu" : @"off the menu", summary];
+      if ([QuirkProbeLongSteps count] < 2)
+        [self fail: name detail: [NSString stringWithFormat: @"☰ didn't open or walk: %@", detail]];
+      else if (downEnd == wantDown && upEnd == wantUp && QuirkProbeLongOut == 0 && bad == 0
+        && QuirkProbePrimaryLongStillOpen == NO && QuirkProbeEscapeNeededClick == NO && QuirkProbePrimaryLongChosen == 0
+        && (byClick || QuirkProbePrimaryLongPointerOnMenu == NO))
+        [self pass: name detail: detail];
+      else
+        [self fail: name detail: detail];
+    }
+
+  /* The submenu, by click. */
+  {
+    NSString *detail;
+
+    ASSIGN (QuirkProbePrimaryLongNotes, [NSMutableArray array]);
+    QuirkProbePrimaryLongPhase = 0;
+    QuirkProbePrimaryLongTarget = -1;
+    QuirkProbePrimaryLongSubOK = NO;
+    QuirkProbePrimaryLongBackOK = NO;
+    QuirkProbePrimaryLongChosen = 0;
+    QuirkProbePrimaryLongStillOpen = NO;
+    [self primaryLongOpen: window byClick: YES park: park then: @selector(primaryLongSubTick:) limit: 8];
+    detail = [NSString stringWithFormat: @"Menu 25 at row %ld; want Down to it in view, Right to open Child 25 beside it (top within 12 of the row's) with the row kept, Left to close it back to the row, Down to the next, Escape, nothing chosen (%ld): %@",
+      (long)QuirkProbePrimaryLongTarget, (long)QuirkProbePrimaryLongChosen, [QuirkProbePrimaryLongNotes componentsJoinedByString: @"; "]];
+    if (QuirkProbePrimaryLongSubOK && QuirkProbePrimaryLongChosen == 0 && QuirkProbeEscapeNeededClick == NO)
+      [self pass: @"primary-long-submenu-open" detail: detail];
+    else
+      [self fail: @"primary-long-submenu-open" detail: detail];
+    if (QuirkProbePrimaryLongBackOK && QuirkProbePrimaryLongStillOpen == NO && QuirkProbeEscapeNeededClick == NO)
+      [self pass: @"primary-long-submenu-back" detail: detail];
+    else
+      [self fail: @"primary-long-submenu-back" detail: detail];
+  }
+
+  [window orderOut: nil];
+  [NSApp setMainMenu: original];
+  RELEASE (original);
+}
+
 - (void) checkPopUpKeysMouseOpened
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Click"];
@@ -15414,6 +15821,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-state"])
     {
       [self checkPrimaryMenuStateSync];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly primary-long: a long ☰ walked by keys (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"primary-long"])
+    {
+      [self checkPrimaryMenuLong];
       [self finish];
       return;
     }
