@@ -10243,6 +10243,20 @@ static BOOL QuirkProbePrimaryLongPointerOnMenu = NO;
 static NSMutableArray *QuirkProbePrimaryLongNotes;
 static NSMutableArray *QuirkProbePrimaryLongUsable;   /* ☰'s rows as shown: NSNumber YES when one can be chosen */
 static NSString *QuirkProbePrimaryLongLayout;
+static NSRect QuirkProbePrimaryLongMenuFrame;   /* ☰'s window as first walked */
+/* -ProbeLongBottom YES: the window sits at the screen's bottom, so the
+   room below ☰ is under three rows and libs-gui slides the menu instead
+   of cutting it (the case goal 3020 left out). Checks are named
+   primary-long-bottom-*. */
+static BOOL QuirkProbePrimaryLongBottom = NO;
+
+static NSString *
+QuirkProbeLongName (NSString *name)
+{
+  if (QuirkProbePrimaryLongBottom == NO)
+    return name;
+  return [@"primary-long-bottom" stringByAppendingString: [name substringFromIndex: [@"primary-long" length]]];
+}
 static BOOL QuirkProbePrimaryLongSubOK = NO;
 static NSInteger QuirkProbePrimaryLongTarget = -1;   /* Menu 25's row in ☰ */
 static BOOL QuirkProbePrimaryLongBackOK = NO;
@@ -10356,6 +10370,7 @@ QuirkProbePrimaryLongKey (unichar c, unsigned short code)
           (long)[shown numberOfItems], [(NSMenuItem *)[shown itemAtIndex: 0] title],
           [(NSMenuItem *)[shown itemAtIndex: [shown numberOfItems] - 1] title],
           NSStringFromRect ([[menuView window] frame]), NSStringFromRect ([[[menuView window] screen] visibleFrame])]));
+        QuirkProbePrimaryLongMenuFrame = [[menuView window] frame];
       }
       if (index < 0)
         [QuirkProbeLongSteps addObject: @"-"];
@@ -10548,12 +10563,14 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
 
   if (QuirkProbeUsesPrimaryMenu () == NO)
     {
-      [self skip: @"primary-long" detail: @"needs -GnomeThemeMenuStyle primary"];
+      [self skip: QuirkProbeLongName (@"primary-long") detail: @"needs -GnomeThemeMenuStyle primary"];
       return;
     }
   original = RETAIN ([NSApp mainMenu]);
   [NSApp setMainMenu: [self primaryLongMenu]];
-  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Long ☰"];
+  QuirkProbePrimaryLongBottom = [[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeLongBottom"];
+  window = [self windowWithFrame: (QuirkProbePrimaryLongBottom ? NSMakeRect (100, 4, 420, 90) : NSMakeRect (100, 200, 420, 220))
+                           title: @"QuirkProbe Long ☰"];
   [window makeKeyAndOrderFront: nil];
   [window display];
   QuirkProbeKeysWindowNumber = [window windowNumber];
@@ -10561,7 +10578,7 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
   park = NSMakePoint (NSMaxX (screen) - 180, NSMidY (screen));
   if (QuirkProbePrimaryButtonIn ([[window contentView] superview]) == nil)
     {
-      [self skip: @"primary-long" detail: @"no ☰ in the window"];
+      [self skip: QuirkProbeLongName (@"primary-long") detail: @"no ☰ in the window"];
       [window orderOut: nil];
       [NSApp setMainMenu: original];
       RELEASE (original);
@@ -10571,7 +10588,7 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
   for (mode = 0; mode < 2; mode++)
     {
       BOOL byClick = (mode == 0);
-      NSString *name = byClick ? @"primary-long-click" : @"primary-long-space";
+      NSString *name = QuirkProbeLongName (byClick ? @"primary-long-click" : @"primary-long-space");
       NSInteger downEnd, upEnd, bad = 0, i, wantDown, wantUp;
       NSString *summary, *detail;
 
@@ -10606,6 +10623,30 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
         [self fail: name detail: detail];
     }
 
+  /* Where the menu went: on the screen, and (an observation) whether it
+     covers ☰. */
+  {
+    NSRect visible = [[window screen] visibleFrame];
+    NSView *button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+    NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+    NSRect buttonOnScreen;
+
+    /* ☰ is the 46 points at that view's right end (where the probe clicks). */
+    inWindow = NSMakeRect (NSMaxX (inWindow) - 46, NSMinY (inWindow), 46, NSHeight (inWindow));
+    buttonOnScreen = inWindow;
+    buttonOnScreen.origin = [window convertBaseToScreen: inWindow.origin];
+    BOOL onScreen = NSContainsRect (NSInsetRect (visible, -0.5, -0.5), QuirkProbePrimaryLongMenuFrame);
+    NSString *detail = [NSString stringWithFormat: @"menu window %@ in %@ (want inside); ☰ %@ %@ by the menu; room below ☰ %.0f",
+      NSStringFromRect (QuirkProbePrimaryLongMenuFrame), NSStringFromRect (visible), NSStringFromRect (buttonOnScreen),
+      NSIntersectsRect (buttonOnScreen, QuirkProbePrimaryLongMenuFrame) ? @"covered" : @"not covered",
+      NSMinY (buttonOnScreen) - NSMinY (visible)];
+
+    if (onScreen && NSHeight (QuirkProbePrimaryLongMenuFrame) > 0)
+      [self pass: QuirkProbeLongName (@"primary-long-place") detail: detail];
+    else
+      [self fail: QuirkProbeLongName (@"primary-long-place") detail: detail];
+  }
+
   /* The submenu, by click. */
   {
     NSString *detail;
@@ -10623,13 +10664,13 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
       QuirkProbePrimaryLongStillOpen || QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did",
       (long)QuirkProbePrimaryLongChosen, [QuirkProbePrimaryLongNotes componentsJoinedByString: @"; "]];
     if (QuirkProbePrimaryLongSubOK && QuirkProbePrimaryLongChosen == 0 && QuirkProbeEscapeNeededClick == NO)
-      [self pass: @"primary-long-submenu-open" detail: detail];
+      [self pass: QuirkProbeLongName (@"primary-long-submenu-open") detail: detail];
     else
-      [self fail: @"primary-long-submenu-open" detail: detail];
+      [self fail: QuirkProbeLongName (@"primary-long-submenu-open") detail: detail];
     if (QuirkProbePrimaryLongBackOK && QuirkProbePrimaryLongStillOpen == NO && QuirkProbeEscapeNeededClick == NO)
-      [self pass: @"primary-long-submenu-back" detail: detail];
+      [self pass: QuirkProbeLongName (@"primary-long-submenu-back") detail: detail];
     else
-      [self fail: @"primary-long-submenu-back" detail: detail];
+      [self fail: QuirkProbeLongName (@"primary-long-submenu-back") detail: detail];
   }
 
   [window orderOut: nil];
