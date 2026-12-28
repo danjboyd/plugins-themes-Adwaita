@@ -8638,6 +8638,8 @@ static NSInteger QuirkProbeSyncRuns = 0;
 static NSString *QuirkProbeSyncTitle = nil;
 static NSString *QuirkProbeSyncParent = nil;
 static BOOL QuirkProbeSyncCancel = NO;
+static NSString *QuirkProbeSyncNote = nil;   /* what the case saw in ☰ */
+static NSInteger QuirkProbeSyncDowns = 0;
 
 - (BOOL) validateMenuItem: (NSMenuItem *)item
 {
@@ -8724,7 +8726,34 @@ static BOOL QuirkProbeSyncCancel = NO;
       return;
     }
   index = [[view menu] indexOfItemWithTitle: rowTitle];
-  [view setHighlightedItemIndex: index];
+  /* Down to it with the keys (from nothing, the first Down goes to the
+     first row that can be chosen): setting the highlight directly would
+     race libs-gui's tracking, which gives it back to the pointer until a
+     key has been pressed. Every key is queued in order. */
+  {
+    NSInteger k, downs = 0;
+
+    for (k = 0; k <= index; k++)
+      {
+        NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+        if ([row isSeparatorItem] == NO && [row isEnabled])
+          downs++;
+      }
+    /* The keys skip a disabled row: highlighted directly, Return on it
+       must run nothing either way. */
+    if ([(NSMenuItem *)[[view menu] itemAtIndex: index] isEnabled] == NO)
+      {
+        downs = 0;
+        [view setHighlightedItemIndex: index];
+      }
+    for (k = 0; k < downs; k++)
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+    QuirkProbeSyncDowns = downs;
+  }
+  ASSIGN (QuirkProbeSyncNote, ([NSString stringWithFormat: @"row %ld of %ld, %ld Down, pointer %@, menu window %@",
+    (long)index, (long)[[view menu] numberOfItems], (long)QuirkProbeSyncDowns,
+    NSStringFromPoint ([NSEvent mouseLocation]), NSStringFromRect ([[view window] frame])]));
   if (QuirkProbeSyncParent != nil)
     {
       /* With the keys, as a user would: Right opens it at its first row. */
@@ -8763,6 +8792,7 @@ static BOOL QuirkProbeSyncCancel = NO;
   ASSIGN (QuirkProbeSyncParent, parent);
   QuirkProbeSyncCancel = cancel;
   QuirkProbeSyncRuns = 0;
+  ASSIGN (QuirkProbeSyncNote, @"menu not seen");
   QuirkProbeDropStaleKeys ();
   [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
   QuirkProbeDispatchQueued ();
@@ -8823,7 +8853,7 @@ QuirkProbeStateName (NSInteger state)
     }
 
 #define SYNC_CHECK(ident, ok, fmt, ...) \
-  [self record: (ok) name: ident detail: [NSString stringWithFormat: fmt, __VA_ARGS__]]
+  [self record: (ok) name: ident detail: [NSString stringWithFormat: @"%@ [%@]", [NSString stringWithFormat: fmt, __VA_ARGS__], QuirkProbeSyncNote]]
 
   item = QuirkProbeSyncItem (@"Sync toggle", @selector(syncToggleSender:), NSOffState);
   state = [self syncCase: item parent: nil cancel: NO window: window button: button];
