@@ -8506,6 +8506,242 @@ QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
 {
 }
 
+/* Goal 3020: ☰'s copies and state.
+   - An item with an off image of the app's own (magenta), off: ☰ shows it.
+   - An item set mixed, then on, then off, ☰ opened after each: the copy
+     shows that state's mark each time (accent dash, accent tick, none).
+   - While ☰ is open the app turns an original item off (a synthetic
+     target, as a model change would): what the open copy shows.
+   - Return on a ☰ row whose action toggles [sender state], as many apps'
+     do: whether the app's own item (the original) changed. */
+static NSInteger QuirkProbeTickToggles = 0;
+static NSMenuItem *QuirkProbeTickLive = nil;      /* the original changed while open */
+static NSString *QuirkProbeTickLiveSeen = nil;
+
+- (void) record: (BOOL)ok name: (NSString *)name detail: (NSString *)detail
+{
+  if (ok)
+    [self pass: name detail: detail];
+  else
+    [self fail: name detail: detail];
+}
+
+- (void) toggleMenuTick: (id)sender
+{
+  QuirkProbeTickToggles++;
+  [sender setState: [sender state] == NSOnState ? NSOffState : NSOnState];
+}
+
+- (void) ticksInspectOne: (NSTimer *)timer
+{
+  NSString *title = [timer userInfo] != nil ? [timer userInfo] : @"Tick state";
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Tick state");
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Tick offimg");
+  QuirkProbeKeysMenuSeen = (view != nil);
+  (void)title;
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksChangeWhileOpen: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [QuirkProbeTickLive setState: NSOffState];
+  [view setNeedsDisplay: YES];
+  [view display];
+  QuirkProbeClassifyTick (view, @"Tick state");
+  {
+    NSMenuItem *copy = (NSMenuItem *)[[view menu] itemAtIndex: [[view menu] indexOfItemWithTitle: @"Tick state"]];
+
+    ASSIGN (QuirkProbeTickLiveSeen, ([NSString stringWithFormat: @"copy's state %ld, %@",
+      (long)[copy state], [QuirkProbeTickRows objectForKey: @"Tick state"]]));
+  }
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+static NSString *QuirkProbeTickHighlightAfter = nil;
+
+/* Stretch: the keys' row, then the open copy's state changes (as an
+   app's -validateMenuItem: or a model change would, through libs-gui's
+   -itemChanged:): is the row still highlighted? */
+- (void) ticksStateKeepsHighlight: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+  NSInteger row, before, after;
+  NSMenuItem *copy;
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  row = [[view menu] indexOfItemWithTitle: @"Tick state"];
+  copy = (NSMenuItem *)[[view menu] itemAtIndex: row];
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  [[NSRunLoop currentRunLoop] runMode: NSEventTrackingRunLoopMode beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.1]];
+  [view setHighlightedItemIndex: row];
+  before = [view highlightedItemIndex];
+  [copy setState: [copy state] == NSOnState ? NSOffState : NSOnState];
+  [view display];
+  after = [view highlightedItemIndex];
+  ASSIGN (QuirkProbeTickHighlightAfter, ([NSString stringWithFormat: @"row %ld highlighted, %ld after the copy's state changed", (long)before, (long)after]));
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksChooseToggle: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick toggle");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  /* The keys' row, then Return (F-M3 runs it after the menu closes). */
+  [view setHighlightedItemIndex: [[view menu] indexOfItemWithTitle: @"Tick toggle"]];
+  QuirkProbePostKey (@"\r", 36);
+}
+
+- (void) checkPrimaryMenuTickStates
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenuItem *state, *offimg, *toggle;
+  NSWindow *window;
+  NSView *button;
+  NSInteger want[3] = { NSMixedState, NSOnState, NSOffState };
+  NSMutableArray *seen = [NSMutableArray array];
+  BOOL transitions = YES, offOK, liveCopyKept;
+  int i;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-tick-states" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  state = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick state" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  offimg = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick offimg" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  toggle = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick toggle" action: @selector(toggleMenuTick:) keyEquivalent: @""]);
+  [offimg setOffStateImage: [self magentaImage]];
+  /* On, then off: libs-gui draws a state column only for an item whose
+     state has changed (-changesState), in any menu. */
+  [offimg setState: NSOnState];
+  [offimg setState: NSOffState];
+  [toggle setState: NSOffState];
+  [mainMenu addItem: state];
+  [mainMenu addItem: offimg];
+  [mainMenu addItem: toggle];
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Tick States"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [mainMenu removeItem: state];
+      [mainMenu removeItem: offimg];
+      [mainMenu removeItem: toggle];
+      [window orderOut: nil];
+      [self skip: @"menu-tick-states" detail: @"no ☰ in the window"];
+      return;
+    }
+
+  /* Mixed, on, off: ☰ opened after each. */
+  for (i = 0; i < 3; i++)
+    {
+      NSString *found;
+      NSInteger accent = 0, dark = 0, magenta = 0;
+
+      [state setState: want[i]];
+      ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+      QuirkProbeDropStaleKeys ();
+      [self keysOpenMenuOf: button in: window then: @selector(ticksInspectOne:)];
+      QuirkProbeDispatchQueued ();
+      found = [QuirkProbeTickRows objectForKey: @"Tick state"];
+      if (found != nil)
+        sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+      [seen addObject: [NSString stringWithFormat: @"%@: %@", i == 0 ? @"mixed" : (i == 1 ? @"on" : @"off"),
+        found != nil ? found : @"not shown"]];
+      if (found == nil || dark > 0 || magenta > 0
+        || (want[i] == NSOffState ? accent > 0 : accent < 4))
+        transitions = NO;
+      if (i == 2)
+        {
+          NSString *off = [QuirkProbeTickRows objectForKey: @"Tick offimg"];
+
+          magenta = 0;
+          if (off != nil)
+            sscanf ([off UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+          offOK = (off != nil && magenta >= 10);
+          [self record: offOK name: @"menu-tick-off-image"
+                detail: [NSString stringWithFormat: @"an off item with the app's own off image (magenta): want it shown in ☰: %@",
+                  off != nil ? off : @"not shown"]];
+        }
+    }
+  [self record: transitions name: @"menu-tick-transitions"
+        detail: [NSString stringWithFormat: @"set mixed, on, off, ☰ opened after each: want the accent dash, the accent tick, nothing: %@",
+          [seen componentsJoinedByString: @"; "]]];
+
+  /* While open: the original turned off. */
+  [state setState: NSOnState];
+  ASSIGN (QuirkProbeTickLive, state);
+  DESTROY (QuirkProbeTickLiveSeen);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksChangeWhileOpen:)];
+  QuirkProbeDispatchQueued ();
+  liveCopyKept = (QuirkProbeTickLiveSeen != nil);
+  /* Recorded, not judged: GNUstep has no live binding from an item to its
+     copy; the next opening shows the new state (menu-tick-transitions). */
+  [self known: @"menu-tick-change-while-open"
+       detail: [NSString stringWithFormat: @"the app turned the original off while ☰ was open; the open copy: %@",
+         liveCopyKept ? QuirkProbeTickLiveSeen : @"not seen"]];
+  DESTROY (QuirkProbeTickLive);
+
+  /* Return on a row whose action toggles its sender. */
+  QuirkProbeTickToggles = 0;
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksChooseToggle:)];
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  [self record: (QuirkProbeTickToggles == 1 && [toggle state] == NSOnState) name: @"menu-tick-toggle-sender"
+        detail: [NSString stringWithFormat: @"Return on a ☰ row whose action toggles [sender state]: action ran %ld time(s); the app's own item is now %@ (want on)",
+          (long)QuirkProbeTickToggles, [toggle state] == NSOnState ? @"on" : ([toggle state] == NSMixedState ? @"mixed" : @"off")]];
+
+  /* Stretch: the highlight across a state change. */
+  [state setState: NSOnState];
+  DESTROY (QuirkProbeTickHighlightAfter);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksStateKeepsHighlight:)];
+  QuirkProbeDispatchQueued ();
+  {
+    NSInteger before = -9, after = -9;
+
+    if (QuirkProbeTickHighlightAfter != nil)
+      sscanf ([QuirkProbeTickHighlightAfter UTF8String], "row %ld highlighted, %ld", &before, &after);
+    [self record: (QuirkProbeTickHighlightAfter != nil && before >= 0 && after == before) name: @"menu-tick-state-keeps-highlight"
+          detail: [NSString stringWithFormat: @"want the keys' row still highlighted after its state changes while ☰ is open: %@",
+            QuirkProbeTickHighlightAfter != nil ? QuirkProbeTickHighlightAfter : @"menu not seen"]];
+  }
+
+  [mainMenu removeItem: state];
+  [mainMenu removeItem: offimg];
+  [mainMenu removeItem: toggle];
+  [window orderOut: nil];
+}
+
+
 - (void) checkMenuKeys
 {
   NSWindow *window;
@@ -14073,6 +14309,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-ticks"])
     {
       [self checkPrimaryMenuTicks];
+      [self checkPrimaryMenuTickStates];
       [self finish];
       return;
     }
