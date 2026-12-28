@@ -128,6 +128,148 @@ GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
     }
 }
 
+/* ☰ shows copies of the menu bar's items, and an item's action gets
+   its copy as the sender. An action that sets [sender state] (a toggle,
+   as many apps write) changed only the copy, so the app's own item kept
+   its old state and the next ☰ showed it again. For one opening of ☰ each
+   copy, submenus included, is linked to its original and the menu holding
+   it. Around each action (libs-gui's will- and did-send notifications,
+   posted at once before and after it) both states are read; a change the
+   action made to its sender is copied to the original only when the
+   original is still in that menu and its own state didn't change during
+   the action (the app's change wins). Validation, disabled items (no
+   action is sent) and a dismissed menu change nothing. The links and the
+   observers end when ☰ is done: after tracking, or after the item Return
+   chose has run. */
+@interface GnomeThemePrimaryMenuLink : NSObject
+{
+@public
+  NSMenuItem *original;   /* retained */
+  NSMenu *menu;           /* retained: the menu the original was in */
+  NSInteger copyBefore;
+  NSInteger originalBefore;
+  BOOL armed;
+}
+@end
+
+@implementation GnomeThemePrimaryMenuLink
+- (void) dealloc
+{
+  RELEASE (original);
+  RELEASE (menu);
+  [super dealloc];
+}
+@end
+
+@interface GnomeThemePrimaryMenuStateSync : NSObject
+{
+  NSMapTable *_links;     /* copy (retained) -> GnomeThemePrimaryMenuLink */
+}
+- (void) linkItem: (NSMenuItem *)item toCopy: (NSMenuItem *)copy;
+- (void) willSend: (NSNotification *)notification;
+- (void) didSend: (NSNotification *)notification;
+- (void) stop;
+@end
+
+static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
+static BOOL GnomeThemePrimaryStateSyncAwaitsChosen = NO;
+
+@implementation GnomeThemePrimaryMenuStateSync
+
+- (id) init
+{
+  if ((self = [super init]) != nil)
+    {
+      _links = RETAIN ([NSMapTable mapTableWithStrongToStrongObjects]);
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(willSend:)
+                                                   name: NSMenuWillSendActionNotification object: nil];
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(didSend:)
+                                                   name: NSMenuDidSendActionNotification object: nil];
+    }
+  return self;
+}
+
+- (void) linkItem: (NSMenuItem *)item toCopy: (NSMenuItem *)copy
+{
+  GnomeThemePrimaryMenuLink *link;
+  NSArray *items = [[item submenu] itemArray];
+  NSArray *copies = [[copy submenu] itemArray];
+  NSUInteger i;
+
+  if (item == nil || copy == nil || [item menu] == nil)
+    return;
+  link = AUTORELEASE ([GnomeThemePrimaryMenuLink new]);
+  link->original = RETAIN (item);
+  link->menu = RETAIN ([item menu]);
+  [_links setObject: link forKey: copy];
+  if ([items count] == [copies count])
+    {
+      for (i = 0; i < [items count]; i++)
+        [self linkItem: [items objectAtIndex: i] toCopy: [copies objectAtIndex: i]];
+    }
+}
+
+- (void) willSend: (NSNotification *)notification
+{
+  NSMenuItem *copy = [[notification userInfo] objectForKey: @"MenuItem"];
+  GnomeThemePrimaryMenuLink *link = (copy != nil) ? [_links objectForKey: copy] : nil;
+
+  if (link == nil)
+    return;
+  link->copyBefore = [copy state];
+  link->originalBefore = [link->original state];
+  link->armed = YES;
+}
+
+- (void) didSend: (NSNotification *)notification
+{
+  NSMenuItem *copy = [[notification userInfo] objectForKey: @"MenuItem"];
+  GnomeThemePrimaryMenuLink *link = (copy != nil) ? [_links objectForKey: copy] : nil;
+  NSInteger state;
+
+  if (link == nil || link->armed == NO)
+    return;
+  link->armed = NO;
+  state = [copy state];
+  if (state != link->copyBefore
+    && [link->original state] == link->originalBefore
+    && [link->original menu] == link->menu
+    && [link->menu indexOfItem: link->original] >= 0)
+    {
+      [link->original setState: state];
+    }
+}
+
+- (void) stop
+{
+  [[NSNotificationCenter defaultCenter] removeObserver: self];
+  [_links removeAllObjects];
+}
+
+- (void) dealloc
+{
+  [[NSNotificationCenter defaultCenter] removeObserver: self];
+  RELEASE (_links);
+  [super dealloc];
+}
+
+@end
+
+static void
+GnomeThemePrimaryStateSyncEnd (void)
+{
+  GnomeThemePrimaryStateSyncAwaitsChosen = NO;
+  [GnomeThemePrimaryStateSync stop];
+  DESTROY (GnomeThemePrimaryStateSync);
+}
+
+static void
+GnomeThemePrimaryStateSyncBegin (void)
+{
+  GnomeThemePrimaryStateSyncEnd ();
+  GnomeThemePrimaryStateSync = [GnomeThemePrimaryMenuStateSync new];
+}
+
 static NSMenu *
 GnomeThemeCopyPrimaryMenu(void)
 {
@@ -148,6 +290,7 @@ GnomeThemeCopyPrimaryMenu(void)
         }
       copy = [item copy];
       GnomeThemeShareStateImages (item, copy);
+      [GnomeThemePrimaryStateSync linkItem: item toCopy: copy];
       [primary addItem: copy];
       RELEASE (copy);
     }
@@ -163,6 +306,7 @@ GnomeThemeCopyPrimaryMenu(void)
           NSMenuItem *copy = [item copy];
 
           GnomeThemeShareStateImages (item, copy);
+          [GnomeThemePrimaryStateSync linkItem: item toCopy: copy];
           [primary addItem: copy];
           RELEASE (copy);
         }
@@ -491,9 +635,12 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 {
   NSMenu *menu = [item menu];
   NSInteger index = [menu indexOfItem: item];
+  BOOL ends = GnomeThemePrimaryStateSyncAwaitsChosen;
 
   if (index >= 0)
     [menu performActionForItemAtIndex: index];
+  if (ends)
+    GnomeThemePrimaryStateSyncEnd ();
 }
 
 @end
@@ -715,14 +862,20 @@ GnomeThemeOpenPrimaryMenuFromKeyboard (NSWindow *window)
    GNOME's primary menu popover sits. */
 - (void) showPrimaryMenu
 {
-  NSMenu *primary = GnomeThemeCopyPrimaryMenu ();
+  NSMenu *primary;
   NSRect button = [self convertRect: [self buttonRect] toView: nil];
 
+  GnomeThemePrimaryStateSyncBegin ();
+  primary = GnomeThemeCopyPrimaryMenu ();
   if ([primary numberOfItems] > 0)
     {
       GnomeThemeTrackMenu (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
                            YES);
     }
+  /* The item Return chose runs after this (see -runChosenItem:): the
+     links stay until it has. */
+  if (GnomeThemePrimaryStateSyncAwaitsChosen == NO)
+    GnomeThemePrimaryStateSyncEnd ();
 }
 
 /* As a GTK menu button: pressed while the pointer is on it, and the menu
@@ -1407,6 +1560,8 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
         {
           /* Run once the menu has closed (☰ and context menus close
              after tracking returns), in the mode the window runs in. */
+          if (GnomeThemePrimaryStateSync != nil)
+            GnomeThemePrimaryStateSyncAwaitsChosen = YES;
           [[NSRunLoop currentRunLoop] performSelector: @selector(runChosenItem:)
                                                target: [GnomeThemeMenuEscape class]
                                              argument: GnomeThemeKeyChosenItem
