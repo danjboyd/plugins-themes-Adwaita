@@ -8650,6 +8650,18 @@ static NSInteger QuirkProbeSyncRuns = 0;
 static NSString *QuirkProbeSyncTitle = nil;
 static NSString *QuirkProbeSyncParent = nil;
 static BOOL QuirkProbeSyncCancel = NO;
+/* Lifetime cases (lead #8616383): how the row is chosen and what follows.
+   0: Down keys and Return; 1: a click on the row (the pointer moved there
+   first); 2: Return, then a second click on ☰ queued straight after it,
+   so ☰ opens again before the item Return chose has run; 3: Return, then
+   the run that the theme queued is cancelled, so the item never runs. */
+static NSInteger QuirkProbeSyncMode = 0;
+static NSMenuItem *QuirkProbeSyncCopy = nil;    /* ☰'s copy of the row */
+static NSView *QuirkProbeSyncButton = nil;      /* not retained */
+static NSWindow *QuirkProbeSyncWindow = nil;    /* not retained */
+static BOOL QuirkProbeSyncSecondSeen = NO;
+static BOOL QuirkProbeSyncPendingLive = NO;    /* the link, as ☰ closed */
+static BOOL QuirkProbeSyncAfterLive = NO;      /* the link, once all has run */
 static NSString *QuirkProbeSyncNote = nil;   /* what the case saw in ☰ */
 static NSInteger QuirkProbeSyncDowns = 0;
 
@@ -8738,6 +8750,21 @@ static NSInteger QuirkProbeSyncDowns = 0;
       return;
     }
   index = [[view menu] indexOfItemWithTitle: rowTitle];
+  ASSIGN (QuirkProbeSyncCopy, [[view menu] itemAtIndex: index]);
+  if (QuirkProbeSyncMode == 1)
+    {
+      /* The pointer onto the row (libs-gui's tracking reads where it is),
+         then a press and release there. */
+      NSRect row = [view rectOfItemAtIndex: index];
+      NSPoint inWindow = [view convertPoint: NSMakePoint (NSMidX (row), NSMidY (row)) toView: nil];
+
+      [GSCurrentServer () setMouseLocation: [[view window] convertBaseToScreen: inWindow]
+                                  onScreen: [[[view window] screen] screenNumber]];
+      ASSIGN (QuirkProbeSyncNote, ([NSString stringWithFormat: @"click at %@ in a menu window %@",
+        NSStringFromPoint ([[view window] convertBaseToScreen: inWindow]), NSStringFromRect ([[view window] frame])]));
+      [self after: 0.3 perform: @selector(syncClickRow:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
   /* Down to it with the keys (from nothing, the first Down goes to the
      first row that can be chosen): setting the highlight directly would
      race libs-gui's tracking, which gives it back to the pointer until a
@@ -8777,6 +8804,63 @@ static NSInteger QuirkProbeSyncDowns = 0;
                      QuirkProbeSyncCancel ? 9 : 36);
 }
 
+- (void) syncClickRow: (NSTimer *)timer
+{
+  NSWindow *menuWindow = [[QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle) window] retain];
+  NSPoint point = [menuWindow mouseLocationOutsideOfEventStream];
+
+  if (menuWindow == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [menuWindow windowNumber] context: nil eventNumber: 0
+                                     clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [menuWindow windowNumber] context: nil eventNumber: 0
+                                     clickCount: 1 pressure: 0]
+           atStart: NO];
+  RELEASE (menuWindow);
+}
+
+/* In the second ☰ (case 2): note it opened, and close it. */
+- (void) syncSecondEscape: (NSTimer *)timer
+{
+  if (QuirkProbeVerticalMenuShowing ())
+    {
+      QuirkProbeSyncSecondSeen = YES;
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+    }
+}
+
+/* Whether ☰'s links are still live after the case: an action's will- and
+   did-send notifications for the old copy, with the copy's state changed
+   between them. If the original takes the change, an observer and the
+   copy's link outlived ☰. The original is put back. */
+static BOOL
+QuirkProbeSyncLinkOutlived (NSMenuItem *copy, NSMenuItem *original)
+{
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+  NSDictionary *info;
+  NSInteger before, copyBefore;
+  BOOL outlived;
+
+  if (copy == nil || original == nil)
+    return NO;
+  info = [NSDictionary dictionaryWithObject: copy forKey: @"MenuItem"];
+  before = [original state];
+  copyBefore = [copy state];
+  [nc postNotificationName: NSMenuWillSendActionNotification object: nil userInfo: info];
+  [copy setState: copyBefore == NSOnState ? NSOffState : NSOnState];
+  [nc postNotificationName: NSMenuDidSendActionNotification object: nil userInfo: info];
+  outlived = ([original state] != before);
+  [original setState: before];
+  [copy setState: copyBefore];
+  return outlived;
+}
+
 /* One case: `item` (titled `title`) added at the top level, or in a
    submenu titled `parent`; chosen (or dismissed) in ☰. Returns the
    original's state after, as the app sees it. */
@@ -8804,12 +8888,58 @@ static NSInteger QuirkProbeSyncDowns = 0;
   ASSIGN (QuirkProbeSyncParent, parent);
   QuirkProbeSyncCancel = cancel;
   QuirkProbeSyncRuns = 0;
+  QuirkProbeSyncButton = button;
+  QuirkProbeSyncWindow = window;
+  QuirkProbeSyncSecondSeen = NO;
+  DESTROY (QuirkProbeSyncCopy);
   ASSIGN (QuirkProbeSyncNote, @"menu not seen");
   QuirkProbeDropStaleKeys ();
   [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
+  QuirkProbeSyncPendingLive = QuirkProbeSyncLinkOutlived (QuirkProbeSyncCopy, item);
+  if (QuirkProbeSyncMode == 3)
+    {
+      /* What the theme queued to run the chosen item is cancelled, as an
+         application quitting or tearing its run loop down would. */
+      Class runner = NSClassFromString (@"GnomeThemeMenuEscape");
+
+      if (runner != Nil)
+        [[NSRunLoop currentRunLoop] cancelPerformSelectorsWithTarget: runner];
+    }
+  if (QuirkProbeSyncMode == 2)
+    {
+      /* A quick second click on ☰, queued once the first ☰ has closed and
+         before the run loop gets to the item Return chose: the
+         application takes queued events first. */
+      NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+      NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+      NSTimer *second;
+
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                         clickCount: 1 pressure: 1]
+               atStart: NO];
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                         clickCount: 1 pressure: 0]
+               atStart: NO];
+      second = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(syncSecondEscape:)
+                                     userInfo: nil repeats: YES];
+
+      [[NSRunLoop currentRunLoop] addTimer: second forMode: NSEventTrackingRunLoopMode];
+      QuirkProbeDispatchQueued ();
+      [second invalidate];
+    }
   QuirkProbeDispatchQueued ();
   [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  if (QuirkProbeSyncMode == 1)
+    {
+      /* The pointer back off the menus. */
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: NSMakePoint (-200, -200)]
+                                  onScreen: [[window screen] screenNumber]];
+    }
   state = [item state];
+  /* While the original is still in its menu (the link needs that). */
+  QuirkProbeSyncAfterLive = QuirkProbeSyncLinkOutlived (QuirkProbeSyncCopy, item);
   if (holder != nil)
     [mainMenu removeItem: holder];
   else
@@ -8960,6 +9090,54 @@ QuirkProbeStateName (NSInteger state)
   SYNC_CHECK (@"menu-state-nested", QuirkProbeSyncRuns == 1 && state == NSOnState,
               @"a submenu's item toggled through ☰'s submenu: ran %ld; the app's item is %@ (want on)",
               (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+  /* Lifetime (lead #8616383): mouse, a second opening before the chosen
+     item runs, and a chosen item that never runs. After each, the copy's
+     link must be gone without waiting for the next opening. */
+  {
+    BOOL outlived;
+
+    QuirkProbeSyncMode = 1;
+    item = QuirkProbeSyncItem (@"Sync click", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    SYNC_CHECK (@"menu-state-click", runs == 1 && state == NSOnState,
+                @"a click on the row, whose action toggles its sender: ran %ld; the app's item is %@ (want on)",
+                (long)runs, QuirkProbeStateName (state));
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-click-cleanup", QuirkProbeSyncCopy != nil && outlived == NO,
+                @"after the click, an old copy's will/did-send still reaches the app's item: %@ (want no)",
+                outlived ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 0;
+    item = QuirkProbeSyncItem (@"Sync after click", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    SYNC_CHECK (@"menu-state-after-click", QuirkProbeSyncRuns == 1 && state == NSOnState,
+                @"control: Return after the click case: ran %ld; the app's item is %@ (want on); link live as ☰ closed: %@",
+                (long)QuirkProbeSyncRuns, QuirkProbeStateName (state), QuirkProbeSyncPendingLive ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 2;
+    item = QuirkProbeSyncItem (@"Sync reopen", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    SYNC_CHECK (@"menu-state-second-opening", runs == 1 && state == NSOnState && QuirkProbeSyncSecondSeen,
+                @"Return, then ☰ opened again before the chosen item ran: link live as the first ☰ closed: %@; second ☰ seen %@; ran %ld; the app's item is %@ (want on)",
+                QuirkProbeSyncPendingLive ? @"yes" : @"no", QuirkProbeSyncSecondSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state));
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-second-opening-cleanup", QuirkProbeSyncCopy != nil && outlived == NO,
+                @"after both openings, the first copy's will/did-send still reaches the app's item: %@ (want no)",
+                outlived ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 3;
+    item = QuirkProbeSyncItem (@"Sync never", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-never-runs-cleanup", runs == 0 && state == NSOffState && QuirkProbeSyncCopy != nil && outlived == NO,
+                @"Return, then the queued run cancelled: ran %ld (want 0); the app's item is %@ (want off); link live as ☰ closed: %@; its copy's will/did-send still reaches it after: %@ (want no)",
+                (long)runs, QuirkProbeStateName (state), QuirkProbeSyncPendingLive ? @"yes" : @"no", outlived ? @"yes" : @"no");
+    QuirkProbeSyncMode = 0;
+    DESTROY (QuirkProbeSyncCopy);
+  }
 #undef SYNC_CHECK
 
   DESTROY (QuirkProbeSyncOriginal);
