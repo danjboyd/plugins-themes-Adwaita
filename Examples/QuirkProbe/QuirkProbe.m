@@ -9138,6 +9138,7 @@ QuirkProbeStateName (NSInteger state)
     QuirkProbeSyncMode = 0;
     DESTROY (QuirkProbeSyncCopy);
   }
+  [self checkPrimaryMenuLiveState: window button: button];
 #undef SYNC_CHECK
 
   DESTROY (QuirkProbeSyncOriginal);
@@ -9229,6 +9230,92 @@ static NSUInteger QuirkProbeCtxPending = 0;   /* the count while the run is queu
   after = [item retainCount];
   RELEASE (item);
   return after;
+}
+
+
+/* Goal 3088: the app changes an item's state while ☰ shows its copy
+   (a model change, a timer). The open copy should show it: its state and
+   the drawn mark. Then Return toggles the copy from the new state, and
+   the app's item follows. */
+static NSString *QuirkProbeLiveSeen = nil;
+
+- (void) syncLiveChange: (NSTimer *)timer
+{
+  [QuirkProbeSyncOriginal setState: NSOnState];
+  [self after: 0.3 perform: @selector(syncLiveInspect:) mode: NSEventTrackingRunLoopMode];
+}
+
+- (void) syncLiveInspect: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle);
+  NSInteger index = view != nil ? [[view menu] indexOfItemWithTitle: QuirkProbeSyncTitle] : -1;
+
+  if (view == nil)
+    {
+      ASSIGN (QuirkProbeLiveSeen, @"menu not seen");
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [view displayIfNeeded];
+  [[view window] displayIfNeeded];
+  QuirkProbeClassifyTick (view, QuirkProbeSyncTitle);
+  ASSIGN (QuirkProbeLiveSeen, ([NSString stringWithFormat: @"copy state %@; drawn %@",
+    QuirkProbeStateName ([(NSMenuItem *)[[view menu] itemAtIndex: index] state]),
+    [QuirkProbeTickRows objectForKey: QuirkProbeSyncTitle]]));
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) checkPrimaryMenuLiveState: (NSWindow *)window button: (NSView *)button
+{
+  NSMenuItem *item = QuirkProbeSyncItem (@"Sync live", @selector(syncToggleSender:), NSOffState);
+  long accent = 0, dark = 0, magenta = 0;
+  NSRange drawn;
+  NSInteger state;
+
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  ASSIGN (QuirkProbeLiveSeen, @"not inspected");
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncLiveChange:)];
+  QuirkProbeDispatchQueued ();
+  drawn = [QuirkProbeLiveSeen rangeOfString: @"drawn accent "];
+  if (drawn.location != NSNotFound)
+    sscanf ([[QuirkProbeLiveSeen substringFromIndex: drawn.location + 6] UTF8String],
+            "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+  [self record: ([QuirkProbeLiveSeen hasPrefix: @"copy state on"] && accent >= 4 && dark == 0)
+          name: @"menu-state-live-refresh"
+        detail: [NSString stringWithFormat: @"the app turned its item on while ☰ was open: want the copy on with the accent tick: %@",
+                          QuirkProbeLiveSeen]];
+  [[NSApp mainMenu] removeItem: item];
+
+  /* After a change while open, Return toggles from the new state. */
+  item = QuirkProbeSyncItem (@"Sync live toggle", @selector(syncToggleSender:), NSOffState);
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  DESTROY (QuirkProbeSyncParent);
+  QuirkProbeSyncCancel = NO;
+  QuirkProbeSyncMode = 0;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncLiveThenChoose:)];
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  state = [item state];
+  [self record: (QuirkProbeSyncRuns == 1 && state == NSOffState)
+          name: @"menu-state-live-then-toggle"
+        detail: [NSString stringWithFormat: @"the app turned its item on while ☰ was open, then Return on it (the action toggles its sender): ran %ld; the app's item is %@ (want off)",
+                          (long)QuirkProbeSyncRuns, QuirkProbeStateName (state)]];
+  [[NSApp mainMenu] removeItem: item];
+  DESTROY (QuirkProbeSyncOriginal);
+}
+
+- (void) syncLiveThenChoose: (NSTimer *)timer
+{
+  [QuirkProbeSyncOriginal setState: NSOnState];
+  [self after: 0.2 perform: @selector(syncChoose:) mode: NSEventTrackingRunLoopMode];
 }
 
 - (void) checkContextMenuReturn
