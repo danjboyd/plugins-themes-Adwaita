@@ -132,15 +132,38 @@ QuirkProbeUsesPrimaryMenu(void)
    strip goes to the left edge inside the border and the clip view to the
    rest. Text direction plays no part. */
 @interface QuirkProbeLeftStripScrollView : NSScrollView
+{
+@public
+  BOOL keepRight;          /* YES: libs-gui's right strip, events still counted */
+  BOOL byOrigin;           /* mirror with -setFrameOrigin: rather than -setFrame: */
+  NSUInteger entered;      /* mouseEntered: for the vertical scroller's rect */
+  NSUInteger exited;
+}
 @end
 
 @implementation QuirkProbeLeftStripScrollView
+- (void) mouseEntered: (NSEvent *)event
+{
+  if ([event userData] == (void *)[self verticalScroller])
+    entered++;
+  [super mouseEntered: event];
+}
+
+- (void) mouseExited: (NSEvent *)event
+{
+  if ([event userData] == (void *)[self verticalScroller])
+    exited++;
+  [super mouseExited: event];
+}
+
 - (void) tile
 {
   NSScroller *scroller;
   NSRect strip, clip;
 
   [super tile];
+  if (keepRight)
+    return;
   scroller = [self verticalScroller];
   if ([self hasVerticalScroller] == NO || scroller == nil || [scroller superview] != self)
     {
@@ -160,8 +183,16 @@ QuirkProbeUsesPrimaryMenu(void)
     strip.origin.x = left + (right - NSMaxX (strip));
     clip.origin.x = left + (right - NSMaxX (clip));
   }
-  [scroller setFrame: strip];
-  [[self contentView] setFrame: clip];
+  if (byOrigin)
+    {
+      [scroller setFrameOrigin: strip.origin];
+      [[self contentView] setFrameOrigin: clip.origin];
+    }
+  else
+    {
+      [scroller setFrame: strip];
+      [[self contentView] setFrame: clip];
+    }
 }
 @end
 
@@ -15581,6 +15612,218 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     }
 }
 
+/* A text view in an overlay scroll view keeps its I-beam over all the
+   text that the strip doesn't cover, whichever side the strip is on: on
+   the right, mirrored to the left, and mirrored with the text scrolled
+   (the clip view's bounds origin nonzero). Sampled across the middle row
+   from x 0 to the scroll view's width, each from outside the window; the
+   I-beam span is the usable text area. */
+- (void) checkOverlayLeftCursor
+{
+  NSString *names[3] = { @"right", @"left", @"left scrolled" };
+  NSString *spans[3];
+  BOOL ok[3];
+  int c;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-left-cursor" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (c = 0; c < 3; c++)
+    {
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 320, 200)
+                                         title: [NSString stringWithFormat: @"Probe Cursor %@", names[c]]];
+      QuirkProbeLeftStripScrollView *scrollView = AUTORELEASE ([[QuirkProbeLeftStripScrollView alloc]
+        initWithFrame: NSMakeRect (10, 10, 300, 180)]);
+      NSTextView *text = AUTORELEASE ([[NSTextView alloc] initWithFrame: NSMakeRect (0, 0, 300, 180)]);
+      NSMutableString *lines = [NSMutableString string];
+      NSRect strip;
+      NSInteger x, beamMin = -1, beamMax = -1, i;
+      NSUInteger beamInStrip = 0, arrowOutside = 0, arrowInStrip = 0, stripSamples = 0;
+
+      scrollView->keepRight = (c == 0);
+      for (i = 0; i < 80; i++)
+        [lines appendFormat: @"Line %ld of text long enough to scroll\n", (long)i];
+      [text setString: lines];
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setDocumentView: text];
+      [[window contentView] addSubview: scrollView];
+      [window makeKeyAndOrderFront: nil];
+      [scrollView tile];
+      [window display];
+      if (c == 2)
+        {
+          [text setVerticallyResizable: YES];
+          [text setMaxSize: NSMakeSize (1e7, 1e7)];
+          [text sizeToFit];
+          [[scrollView contentView] scrollToPoint: NSMakePoint (0, 300)];
+          [scrollView reflectScrolledClipView: [scrollView contentView]];
+          [window display];
+        }
+      [window resetCursorRects];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: QuirkProbeSettleDelay]];
+      strip = [[scrollView verticalScroller] frame];
+      for (x = 1; x < 300; x += 2)
+        {
+          NSPoint p = [scrollView convertPoint: NSMakePoint (x, 90) toView: nil];
+          NSCursor *cursor;
+          BOOL inStrip = (x >= NSMinX (strip) && x < NSMaxX (strip));
+
+          QuirkProbeMoveMouseForCursor (window, NSMakePoint (-30, -30));
+          QuirkProbeMoveMouseForCursor (window, p);
+          cursor = [NSCursor currentCursor];
+          if (inStrip)
+            {
+              stripSamples++;
+              if (cursor == [NSCursor IBeamCursor])
+                beamInStrip++;
+              else if (cursor == [NSCursor arrowCursor])
+                arrowInStrip++;
+            }
+          if (cursor == [NSCursor IBeamCursor])
+            {
+              if (beamMin < 0)
+                beamMin = x;
+              beamMax = x;
+            }
+          else if (inStrip == NO && x > 5 && x < 294)
+            arrowOutside++;
+        }
+      QuirkProbeMoveMouseForCursor (window, NSMakePoint (-30, -30));
+      spans[c] = [NSString stringWithFormat: @"%@: strip x %g–%g, clip origin %@ (text %gx%g); I-beam x %ld–%ld; in the strip %lu of %lu arrow, %lu I-beam; %lu non-I-beam samples over the text",
+        names[c], NSMinX (strip), NSMaxX (strip), NSStringFromPoint ([[scrollView contentView] bounds].origin),
+        NSWidth ([text frame]), NSHeight ([text frame]),
+        (long)beamMin, (long)beamMax, (unsigned long)arrowInStrip, (unsigned long)stripSamples,
+        (unsigned long)beamInStrip, (unsigned long)arrowOutside];
+      /* The text, less the strip, is all I-beam: at least 240 of the 300 pt. */
+      ok[c] = beamMin >= 0 && (beamMax - beamMin) >= 240 && beamInStrip == 0 && arrowOutside == 0;
+      [window orderOut: nil];
+    }
+  if (ok[0] && ok[1] && ok[2])
+    [self pass: @"overlay-left-cursor" detail: [NSString stringWithFormat: @"%@; %@; %@", spans[0], spans[1], spans[2]]];
+  else
+    [self fail: @"overlay-left-cursor" detail: [NSString stringWithFormat: @"%@; %@; %@", spans[0], spans[1], spans[2]]];
+}
+
+/* The pointer over the strip reveals and widens the scroller, on whichever
+   side it is, after the strip is mirrored, after the scroll view is
+   resized, and after it's tiled again three times: one mouseEntered: per
+   entry (no duplicate rects) and none where a right strip would be. The
+   widened slider is 8 px; shown at rest it's 3. */
+- (NSInteger) overlayHoverWidth: (QuirkProbeLeftStripScrollView *)scrollView window: (NSWindow *)window
+                          entered: (NSUInteger *)enteredCount stale: (NSUInteger *)staleCount
+{
+  NSRect strip = [[scrollView verticalScroller] frame];
+  NSRect bounds = [scrollView bounds];
+  NSPoint away = [scrollView convertPoint: NSMakePoint (NSMidX (bounds), NSMidY (bounds)) toView: nil];
+  NSPoint over = [scrollView convertPoint: NSMakePoint (NSMidX (strip), NSMidY (strip)) toView: nil];
+  /* Where the strip would be on the other side. */
+  NSPoint mirror = [scrollView convertPoint: NSMakePoint (NSMaxX (bounds) - NSMidX (strip) + NSMinX (bounds), NSMidY (strip))
+                                     toView: nil];
+  NSBitmapImageRep *rep;
+  NSInteger x, y, minX = NSIntegerMax, maxX = NSIntegerMin;
+  NSUInteger before;
+
+  QuirkProbeMoveMouse (window, away);
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1.6]];
+  before = scrollView->entered;
+  QuirkProbeMoveMouse (window, mirror);
+  QuirkProbeMoveMouse (window, away);
+  *staleCount += scrollView->entered - before;
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1.6]];
+  before = scrollView->entered;
+  QuirkProbeMoveMouse (window, over);
+  [window display];
+  *enteredCount += scrollView->entered - before;
+  rep = QuirkProbeRender (scrollView);
+  {
+    /* Slider and trough: pixels in the strip that differ from the strip's
+       own column 0 / last column background, by more than 30. */
+    NSUInteger bg[3], px[3];
+
+    QuirkProbePixelAt (rep, (NSInteger)NSMidX (bounds), (NSInteger)NSMidY (strip), bg);
+    for (y = (NSInteger)NSMinY (strip) + 8; y < (NSInteger)NSMaxY (strip) - 8; y++)
+      for (x = (NSInteger)NSMinX (strip); x < (NSInteger)NSMaxX (strip); x++)
+        {
+          QuirkProbePixelAt (rep, x, y, px);
+          if (labs ((NSInteger)(px[0] + px[1] + px[2]) - (NSInteger)(bg[0] + bg[1] + bg[2])) > 30)
+            {
+              minX = MIN (minX, x);
+              maxX = MAX (maxX, x);
+            }
+        }
+  }
+  QuirkProbeMoveMouse (window, away);
+  return minX <= maxX ? maxX - minX + 1 : 0;
+}
+
+- (void) checkOverlayLeftHover
+{
+  NSString *names[3] = { @"right", @"left", @"left by origin" };
+  NSMutableArray *parts = [NSMutableArray array];
+  BOOL ok = YES;
+  int side;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-left-hover" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (side = 0; side < 3; side++)
+    {
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 200, 360, 200)
+                                         title: [NSString stringWithFormat: @"Probe Hover %@", names[side]]];
+      QuirkProbeLeftStripScrollView *scrollView = AUTORELEASE ([[QuirkProbeLeftStripScrollView alloc]
+        initWithFrame: NSMakeRect (10, 10, 280, 180)]);
+      NSView *document = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 280, 1000)]);
+      NSString *phases[3] = { @"laid out", @"resized", @"tiled 3x" };
+      int phase;
+
+      scrollView->keepRight = (side == 0);
+      scrollView->byOrigin = (side == 2);
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setBorderType: NSBezelBorder];
+      [document setAutoresizingMask: NSViewWidthSizable];
+      [scrollView setDocumentView: document];
+      [[window contentView] addSubview: scrollView];
+      [window orderFront: nil];
+      [scrollView tile];
+      [window display];
+      for (phase = 0; phase < 3; phase++)
+        {
+          NSUInteger enteredCount = 0, staleCount = 0;
+          NSInteger width;
+
+          if (phase == 1)
+            {
+              [scrollView setFrameSize: NSMakeSize (330, 180)];
+              [window display];
+            }
+          else if (phase == 2)
+            {
+              [scrollView tile];
+              [scrollView tile];
+              [scrollView tile];
+              [window display];
+            }
+          width = [self overlayHoverWidth: scrollView window: window entered: &enteredCount stale: &staleCount];
+          [parts addObject: [NSString stringWithFormat: @"%@ %@ (strip %@): entered %lu, at the other side %lu, slider %ld px",
+            names[side], phases[phase], NSStringFromRect ([[scrollView verticalScroller] frame]),
+            (unsigned long)enteredCount, (unsigned long)staleCount, (long)width]];
+          if (enteredCount != 1 || staleCount != 0 || width < 7)
+            ok = NO;
+        }
+      [window orderOut: nil];
+    }
+  if (ok)
+    [self pass: @"overlay-left-hover" detail: [parts componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"overlay-left-hover" detail: [parts componentsJoinedByString: @"; "]];
+}
+
 /* A window manager asked to close a header-bar window (Alt+F4) kills the
    app unless the window lists WM_DELETE_WINDOW, which libs-back lists only
    for windows it decorates. The theme lists it for closable windows and
@@ -16129,6 +16372,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     {
       [self checkOverlayScrollers];
       [self checkOverlayScrollerSides];
+      [self checkOverlayLeftCursor];
+      [self checkOverlayLeftHover];
       [self finish];
       return;
     }
@@ -16321,6 +16566,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkTemplateImages];
   [self checkOverlayScrollers];
   [self checkOverlayScrollerSides];
+  [self checkOverlayLeftCursor];
+  [self checkOverlayLeftHover];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
@@ -16454,6 +16701,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkTemplateImages];
   [self checkOverlayScrollers];
   [self checkOverlayScrollerSides];
+  [self checkOverlayLeftCursor];
+  [self checkOverlayLeftHover];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
