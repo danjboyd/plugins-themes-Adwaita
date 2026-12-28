@@ -8199,6 +8199,8 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
 /* Overnight #653: keys and the ☰ menu (#2417 K1, K2, A1, and F10). A
    window of its own with a text field holding the keys and ☰. */
 static BOOL QuirkProbeKeysMenuSeen = NO;
+/* When keysOpenMenuOf:'s closing click comes if nothing else closed it. */
+static NSTimeInterval QuirkProbeKeysFallback = 1.5;
 static NSInteger QuirkProbeKeysWindowNumber = 0;
 
 static void
@@ -8296,7 +8298,7 @@ QuirkProbeDispatchQueued (void)
   QuirkProbeEscapeNeededClick = NO;
   QuirkProbeKeysMenuSeen = NO;
   step = [self after: 0.3 perform: selector mode: NSEventTrackingRunLoopMode];
-  fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+  fallback = [NSTimer timerWithTimeInterval: QuirkProbeKeysFallback target: self selector: @selector(keysCloseByClick:)
                                    userInfo: nil repeats: YES];
   [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
   [button mouseDown: click];
@@ -9139,6 +9141,7 @@ QuirkProbeStateName (NSInteger state)
     DESTROY (QuirkProbeSyncCopy);
   }
   [self checkPrimaryMenuLiveState: window button: button];
+  [self checkPrimaryMenuDeep: window button: button];
 #undef SYNC_CHECK
 
   DESTROY (QuirkProbeSyncOriginal);
@@ -9316,6 +9319,129 @@ static NSString *QuirkProbeLiveSeen = nil;
 {
   [QuirkProbeSyncOriginal setState: NSOnState];
   [self after: 0.2 perform: @selector(syncChoose:) mode: NSEventTrackingRunLoopMode];
+}
+
+
+/* Goal 3088 stretch: three levels of submenus in ☰, keys only. Deep >
+   A1, A2 > B1, B2 > C1, C2, C3. Down to Deep, then Right, Down, Right,
+   Down, Right, Down, Left, Left, Left, Escape; after each key, the
+   deepest open level and its highlighted row. Want: Deep@0, A1@1, A2@1,
+   B1@2, B2@2, C1@3, C2@3, B2@2, A2@1, Deep@0, then closed by Escape. */
+static NSMutableArray *QuirkProbeDeepSteps = nil;
+static NSInteger QuirkProbeDeepStep = 0;
+
+static NSString *
+QuirkProbeDeepNow (void)
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Deep");
+  NSMenu *menu = [view menu];
+  NSString *now = @"closed";
+  NSInteger level = 0;
+
+  while (menu != nil && [[[menu menuRepresentation] window] isVisible])
+    {
+      NSInteger index = [[menu menuRepresentation] highlightedItemIndex];
+
+      if (index >= 0)
+        now = [NSString stringWithFormat: @"%@@%ld", [(NSMenuItem *)[menu itemAtIndex: index] title], (long)level];
+      menu = [menu attachedMenu];
+      level++;
+    }
+  return now;
+}
+
+- (void) deepTick: (NSTimer *)timer
+{
+  /* Keys in order; the first is reaching Deep (from nothing: Down once per
+     usable row up to it). */
+  NSString *keys[] = { nil, @"R", @"D", @"R", @"D", @"R", @"D", @"L", @"L", @"L", @"E" };
+  NSInteger count = sizeof (keys) / sizeof (keys[0]);
+
+  if (QuirkProbeDeepStep > 0)
+    [QuirkProbeDeepSteps addObject: QuirkProbeDeepNow ()];
+  if (QuirkProbeDeepStep >= count)
+    {
+      [timer invalidate];
+      return;
+    }
+  if (QuirkProbeDeepStep == 0)
+    {
+      NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Deep");
+      NSInteger index = [[view menu] indexOfItemWithTitle: @"Deep"], k;
+
+      QuirkProbeKeysMenuSeen = (view != nil);
+      for (k = 0; view != nil && k <= index; k++)
+        {
+          NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+          if ([row isSeparatorItem] == NO && [row isEnabled])
+            QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+        }
+    }
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"R"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"L"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSLeftArrowFunctionKey], 113);
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"D"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  else
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+  QuirkProbeDeepStep++;
+}
+
+- (void) deepStart: (NSTimer *)timer
+{
+  NSTimer *ticker = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(deepTick:)
+                                          userInfo: nil repeats: YES];
+
+  [[NSRunLoop currentRunLoop] addTimer: ticker forMode: NSEventTrackingRunLoopMode];
+  [self deepTick: ticker];
+}
+
+static NSMenu *
+QuirkProbeDeepMenu (NSString *title, NSArray *rows, NSMenu *last, id target)
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: title]);
+  NSUInteger i;
+
+  for (i = 0; i < [rows count]; i++)
+    {
+      NSMenuItem *row = [menu addItemWithTitle: [rows objectAtIndex: i] action: @selector(syncNothing:) keyEquivalent: @""];
+
+      [row setTarget: target];
+      if (last != nil && i == [rows count] - 1)
+        [menu setSubmenu: last forItem: row];
+    }
+  return menu;
+}
+
+- (void) checkPrimaryMenuDeep: (NSWindow *)window button: (NSView *)button
+{
+  NSMenu *c = QuirkProbeDeepMenu (@"B2", [NSArray arrayWithObjects: @"C1", @"C2", @"C3", nil], nil, self);
+  NSMenu *b = QuirkProbeDeepMenu (@"A2", [NSArray arrayWithObjects: @"B1", @"B2", nil], c, self);
+  NSMenu *a = QuirkProbeDeepMenu (@"Deep", [NSArray arrayWithObjects: @"A1", @"A2", nil], b, self);
+  NSMenuItem *deep = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Deep" action: NULL keyEquivalent: @""]);
+  /* After Escape tracking has ended and the tick no longer runs: that
+     it closed is QuirkProbeEscapeNeededClick. */
+  NSString *want = @"Deep@0 A1@1 A2@1 B1@2 B2@2 C1@3 C2@3 B2@2 A2@1 Deep@0";
+  NSString *got;
+
+  [deep setSubmenu: a];
+  [[NSApp mainMenu] addItem: deep];
+  ASSIGN (QuirkProbeDeepSteps, [NSMutableArray array]);
+  QuirkProbeDeepStep = 0;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeDropStaleKeys ();
+  QuirkProbeKeysFallback = 6.0;
+  [self keysOpenMenuOf: button in: window then: @selector(deepStart:)];
+  QuirkProbeKeysFallback = 1.5;
+  QuirkProbeDispatchQueued ();
+  [[NSApp mainMenu] removeItem: deep];
+  got = [QuirkProbeDeepSteps componentsJoinedByString: @" "];
+  [self record: ([got isEqualToString: want] && QuirkProbeSyncRuns == 0 && QuirkProbeEscapeNeededClick == NO)
+          name: @"menu-deep-keys"
+        detail: [NSString stringWithFormat: @"keys only through 3 submenu levels: want \"%@\", got \"%@\"; ran %ld (want 0); Escape closed it: %@",
+                          want, got, (long)QuirkProbeSyncRuns, QuirkProbeEscapeNeededClick ? @"no" : @"yes"]];
 }
 
 - (void) checkContextMenuReturn
