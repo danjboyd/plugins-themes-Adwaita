@@ -10238,6 +10238,7 @@ QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
 static NSInteger QuirkProbePrimaryLongChosen = 0;
 static NSInteger QuirkProbePrimaryLongPhase = 0;
 static BOOL QuirkProbePrimaryLongStillOpen = NO;
+static NSTimer *QuirkProbePrimaryLongEscapeTimer = nil;   /* this session's; see -primaryLongOpen:... */
 static BOOL QuirkProbePrimaryLongPointerOnMenu = NO;
 static NSMutableArray *QuirkProbePrimaryLongNotes;
 static NSMutableArray *QuirkProbePrimaryLongUsable;   /* ☰'s rows as shown: NSNumber YES when one can be chosen */
@@ -10373,7 +10374,7 @@ QuirkProbePrimaryLongKey (unichar c, unsigned short code)
       return;
     }
   QuirkProbePrimaryLongKey (0x1b, 9);
-  [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode];
+  ASSIGN (QuirkProbePrimaryLongEscapeTimer, [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode]);
 }
 
 /* Still tracking 0.3 s after Escape: it didn't close. */
@@ -10457,7 +10458,7 @@ QuirkProbePrimaryLongKey (unichar c, unsigned short code)
           QuirkProbePrimaryLongBackOK = QuirkProbePrimaryLongBackOK && index == QuirkProbePrimaryLongTarget + 1
             && QuirkProbeHighlightInView (menuView, index);
           QuirkProbePrimaryLongKey (0x1b, 9);
-          [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode];
+          ASSIGN (QuirkProbePrimaryLongEscapeTimer, [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode]);
           return;
         }
     }
@@ -10503,6 +10504,10 @@ QuirkProbePrimaryLongKey (unichar c, unsigned short code)
                                         isARepeat: NO keyCode: 65]];
     }
   [fallback invalidate];
+  /* A menu that closed within 0.3 s of Escape never ran this; left, it
+     would fire in the next check's menu and count that one as this one's. */
+  [QuirkProbePrimaryLongEscapeTimer invalidate];
+  DESTROY (QuirkProbePrimaryLongEscapeTimer);
   QuirkProbeDispatchQueued ();
   QuirkProbeDropStaleKeys ();
 }
