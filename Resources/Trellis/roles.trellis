@@ -112,7 +112,11 @@
 <!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
      small system font, which Trellis takes by default, is only 1pt
      smaller under the theme (it serves small controls). -->
-<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
+<!-- --tr-sidebar: libadwaita's sidebar colour, as the split pane's above,
+     for an app that colours a side pane of its own. --tr-app-bar: a bar
+     under the header (AdwToolbarView's top bars) carries the header bar's
+     colour, the theme's toolbar background. -->
+<theme-tokens>--tr-sidebar: -tr-system(sidebarBackgroundColor, -tr-window-background); --tr-app-bar: -tr-system(toolbarBackgroundColor, ButtonFace); --tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
 <!-- AdwAvatar's 14 colours (Trellis 48a04bd picks one from the name as
      libadwaita does). libadwaita draws each as a top-to-bottom gradient;
      Trellis has no gradients, so each is the darker end, the one its text
