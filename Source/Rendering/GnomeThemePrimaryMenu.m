@@ -459,7 +459,10 @@ GnomeThemeKeyMenu (NSMenu *root)
 
   while (menu != nil && [[[menu menuRepresentation] window] isVisible])
     {
-      if (menu == GnomeThemeKeyOpenedMenu || [[menu menuRepresentation] highlightedItemIndex] >= 0)
+      /* A menu bar's open menu takes the keys before any row is
+         highlighted in it, as GTK's: Down goes to its first row. */
+      if (menu == GnomeThemeKeyOpenedMenu || [[menu menuRepresentation] highlightedItemIndex] >= 0
+        || (active == root && [GnomeThemeTrackingRootView isHorizontal]))
         active = menu;
       menu = [menu attachedMenu];
     }
@@ -1689,6 +1692,47 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
     {
       originalIMP (self, _cmd);
     }
+}
+
+/* A menu bar's menu opens under its title. libs-gui slides it to fit the
+   screen (the csd series' long menus), so a long one covered the screen,
+   the bar and its title with it. As GTK's, it's placed whole under the
+   title and cut at the screen's edge, the rest scrolled into view (it
+   still slides with room for less than three rows). */
+- (void) _overrideNSMenuViewMethod_attachSubmenuForItemAtIndex: (NSInteger)index
+{
+  typedef void (*AttachIMP)(id, SEL, NSInteger);
+  AttachIMP originalIMP = (AttachIMP)GnomeThemeOriginalMethod (_cmd, self, [NSMenuView class]);
+  NSMenuView *bar = (NSMenuView *)self;
+  NSMenu *submenu;
+  NSMenuView *view;
+  NSWindow *window;
+
+  if (originalIMP != NULL)
+    originalIMP (self, _cmd, index);
+  if ([bar isHorizontal] == NO || index < 0 || index >= [[bar menu] numberOfItems])
+    return;
+  submenu = [(NSMenuItem *)[[bar menu] itemAtIndex: index] submenu];
+  view = [submenu menuRepresentation];
+  window = [view window];
+  if (window == nil || [window isVisible] == NO || [bar window] == nil
+    || [view respondsToSelector: @selector(_setWindowFrame:onScreen:slide:)] == NO
+    || [view respondsToSelector: @selector(_maximumScrollOffset)] == NO)
+    return;
+  {
+    NSRect title = [bar convertRect: [bar rectOfItemAtIndex: index] toView: nil];
+    /* The title's bottom (window coordinates aren't flipped). */
+    CGFloat top = [[bar window] convertBaseToScreen: NSMakePoint (NSMinX (title), NSMinY (title))].y;
+    CGFloat hidden = [view convertSizeToBase:
+      NSMakeSize (0.0, [(id<GnomeThemePrimaryMenuPlacing>)view _maximumScrollOffset])].height;
+    NSRect frame = [window frame];
+
+    if (hidden <= 0.0 && NSMaxY (frame) <= top + 0.5)
+      return;   /* it fits under the title */
+    frame.size.height += hidden;
+    frame.origin.y = top - NSHeight (frame);
+    [(id<GnomeThemePrimaryMenuPlacing>)view _setWindowFrame: frame onScreen: [window screen] slide: NO];
+  }
 }
 
 /* A point outside what a vertical menu shows is on none of its rows. A
