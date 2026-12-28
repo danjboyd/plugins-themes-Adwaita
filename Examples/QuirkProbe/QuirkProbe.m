@@ -8354,9 +8354,12 @@ QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
   }
   QuirkProbePixelAt (rep, (NSInteger)NSMaxX (row) - 6, (NSInteger)NSMidY (row), bg);
   bgSum = bg[0] + bg[1] + bg[2];
-  /* The state column: the row's first 34 pt. */
+  /* The state column: the row's first 26 pt (a submenu's label
+     starts at 28). Darker than the row and
+     neutral is libs-gui's black image; the accent's anti-aliased edges on a
+     light row aren't. */
   for (y = (NSInteger)NSMinY (row) + 2; y < (NSInteger)NSMaxY (row) - 2; y++)
-    for (x = (NSInteger)NSMinX (row); x < (NSInteger)NSMinX (row) + 34; x++)
+    for (x = (NSInteger)NSMinX (row); x < (NSInteger)NSMinX (row) + 26; x++)
       {
         NSInteger r, g, b;
 
@@ -8366,8 +8369,8 @@ QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
           magenta++;
         else if (b - r > 50 && b > 120)
           accent++;
-        else if (r + g + b < bgSum - 60)
-          dark++;
+        else if (r + g + b < bgSum - 60 && labs (r - b) < 30 && labs (g - b) < 30)
+          dark++;  /* neutral: libs-gui's image, not the accent's edge */
       }
   [QuirkProbeTickRows setObject: [NSString stringWithFormat: @"accent %lu, dark %lu, magenta %lu",
                                    (unsigned long)accent, (unsigned long)dark, (unsigned long)magenta]
