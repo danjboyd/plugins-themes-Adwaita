@@ -848,7 +848,20 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
         {
           NSRect strip = [view convertRect: [vertical bounds] fromView: vertical];
 
-          rect.size.width = MAX (0.0, MIN (NSMaxX (rect), NSMinX (strip)) - NSMinX (rect));
+          /* Off the side the strip is on: a strip in the left half of the
+             scroll view (a right-to-left layout's) takes the left of the
+             rect, not all of it. */
+          if (NSMidX ([vertical frame]) < NSMidX ([scrollView bounds]))
+            {
+              CGFloat right = NSMaxX (rect);
+
+              rect.origin.x = MAX (NSMinX (rect), NSMaxX (strip));
+              rect.size.width = MAX (0.0, right - NSMinX (rect));
+            }
+          else
+            {
+              rect.size.width = MAX (0.0, MIN (NSMaxX (rect), NSMinX (strip)) - NSMinX (rect));
+            }
         }
       if (horizontal != nil && [horizontal isHidden] == NO && [horizontal superview] == scrollView
         && [view window] != nil && [horizontal window] == [view window])
