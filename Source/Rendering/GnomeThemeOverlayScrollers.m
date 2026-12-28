@@ -325,6 +325,28 @@ GnomeThemeUpdateOverlayTracking(NSScrollView *scrollView, GnomeThemeOverlayState
     }
 }
 
+/* A scroller moved or resized outside the theme's -tile (Trellis mirrors
+   a right-to-left scroll view's strip after it): its tracking rect, set
+   at the end of -tile, would stay where the strip was. The theme's own
+   layout updates it once, when it's done. */
+static void
+GnomeThemeOverlayScrollerMoved(NSScroller *scroller, NSRect old)
+{
+  NSView *superview = [scroller superview];
+  GnomeThemeOverlayState *state;
+
+  if (NSEqualRects (old, [scroller frame]) || GnomeThemeUsesOverlayScrollers () == NO
+    || [superview isKindOfClass: [NSScrollView class]] == NO)
+    {
+      return;
+    }
+  state = GnomeThemeOverlayStateFor ((NSScrollView *)superview, NO);
+  if (state != nil && state->tiling == NO && state->adjusting == NO)
+    {
+      GnomeThemeUpdateOverlayTracking ((NSScrollView *)superview, state);
+    }
+}
+
 /* libs-gui's -setFrame: and -setFrameSize: reset the scroller's part to
    none, which ends a knob drag's scrolling (NSScrollView scrolls to the
    knob only while it is the part hit) when an app tiles its scroll view
@@ -780,11 +802,13 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
   SetFrameIMP originalIMP = (SetFrameIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
   NSScroller *scroller = (NSScroller *)self;
   NSScrollerPart part = [scroller hitPart];
+  NSRect old = [scroller frame];
 
   if (originalIMP != NULL)
     {
       originalIMP (self, _cmd, frame);
     }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
   if (part == NSScrollerKnob && GnomeThemeScrollerIsDragged (scroller))
     {
       [scroller gnomeThemeSetHitPart: part];
@@ -797,15 +821,33 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
   SetFrameSizeIMP originalIMP = (SetFrameSizeIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
   NSScroller *scroller = (NSScroller *)self;
   NSScrollerPart part = [scroller hitPart];
+  NSRect old = [scroller frame];
 
   if (originalIMP != NULL)
     {
       originalIMP (self, _cmd, size);
     }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
   if (part == NSScrollerKnob && GnomeThemeScrollerIsDragged (scroller))
     {
       [scroller gnomeThemeSetHitPart: part];
     }
+}
+
+/* Moved without a resize (a right-to-left layout may only move it):
+   its tracking rect goes with it. */
+- (void) _overrideNSScrollerMethod_setFrameOrigin: (NSPoint)origin
+{
+  typedef void (*SetFrameOriginIMP)(id, SEL, NSPoint);
+  SetFrameOriginIMP originalIMP = (SetFrameOriginIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
+  NSScroller *scroller = (NSScroller *)self;
+  NSRect old = [scroller frame];
+
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, origin);
+    }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
 }
 
 /* Over the content: see-through. */
