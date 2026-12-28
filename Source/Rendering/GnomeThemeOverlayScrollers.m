@@ -285,7 +285,12 @@ GnomeThemeDrawOverlayScroller(NSScroller *scroller, GnomeThemeOverlayState *stat
     }
   else
     {
-      CGFloat x = NSMaxX (bounds) - edge - thickness;
+      /* By the outer edge, on whichever side the strip is: a strip in the
+         left half of its scroll view (a right-to-left layout's, by its
+         geometry and not the text direction) mirrors the right one. */
+      NSView *scrollView = [scroller superview];
+      BOOL left = scrollView != nil && NSMidX ([scroller frame]) < NSMidX ([scrollView bounds]);
+      CGFloat x = left ? NSMinX (bounds) + edge : NSMaxX (bounds) - edge - thickness;
 
       slider = NSMakeRect (x, NSMinY (knob) + inset, thickness, MAX (0.0, NSHeight (knob) - 2.0 * inset));
       trough = NSMakeRect (x, NSMinY (slot) + inset, thickness, MAX (0.0, NSHeight (slot) - 2.0 * inset));
