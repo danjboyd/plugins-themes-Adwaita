@@ -10613,8 +10613,10 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
     QuirkProbePrimaryLongChosen = 0;
     QuirkProbePrimaryLongStillOpen = NO;
     [self primaryLongOpen: window byClick: YES park: park then: @selector(primaryLongSubTick:) limit: 8];
-    detail = [NSString stringWithFormat: @"Menu 25 at row %ld; want Down to it in view, Right to open Child 25 beside it (top within 12 of the row's) with the row kept, Left to close it back to the row, Down to the next, Escape, nothing chosen (%ld): %@",
-      (long)QuirkProbePrimaryLongTarget, (long)QuirkProbePrimaryLongChosen, [QuirkProbePrimaryLongNotes componentsJoinedByString: @"; "]];
+    detail = [NSString stringWithFormat: @"Menu 25 at row %ld; want Down to it in view, Right to open Child 25 beside it (top within 12 of the row's) with the row kept, Left to close it back to the row, Down to the next, Escape to close (%@), nothing chosen (%ld): %@",
+      (long)QuirkProbePrimaryLongTarget,
+      QuirkProbePrimaryLongStillOpen || QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did",
+      (long)QuirkProbePrimaryLongChosen, [QuirkProbePrimaryLongNotes componentsJoinedByString: @"; "]];
     if (QuirkProbePrimaryLongSubOK && QuirkProbePrimaryLongChosen == 0 && QuirkProbeEscapeNeededClick == NO)
       [self pass: @"primary-long-submenu-open" detail: detail];
     else
