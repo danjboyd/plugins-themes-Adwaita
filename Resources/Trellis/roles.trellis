@@ -112,7 +112,22 @@
 <!-- libadwaita's caption is 82% of the 11pt (14.67px) body; GNUstep's
      small system font, which Trellis takes by default, is only 1pt
      smaller under the theme (it serves small controls). -->
-<theme-tokens>--tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
+<!-- --tr-sidebar: libadwaita's sidebar colour, as the split pane's above,
+     for an app that colours a side pane of its own. --tr-app-bar: a bar
+     under the header (AdwToolbarView's top bars) carries the header bar's
+     colour, the theme's toolbar background. -->
+<!-- Status colours for Trellis's tone= (gnustep-cssbox af00a522): per
+     tone the solid and its text, the tint (the default look of tags,
+     badges, banners, rows and pills) and its text. Trellis derives none
+     from another, so all four are set. Solids: libadwaita's blue 4, the
+     success green darkened for white text, purple 4, the warning yellow
+     with dark text (libadwaita's is 80% black; dark 4 here), red 4, dark 2
+     as one neutral grey (Queued and On hold alike), dark 1 for drafts.
+     Tints follow the style: the theme's banner, callout and warning/error
+     strips where it has them (30% over the window in dark), else the
+     colour translucent over the window's text. -->
+<theme-tokens>--tr-state-neutral: #5e5c64; --tr-state-neutral-text: #ffffff; --tr-state-neutral-tint: #77767b33; --tr-state-neutral-tint-text: CanvasText; --tr-state-info: #1c71d8; --tr-state-info-text: #ffffff; --tr-state-info-tint: #1c71d833; --tr-state-info-tint-text: CanvasText; --tr-state-accent: AccentColor; --tr-state-accent-text: AccentColorText; --tr-state-accent-tint: -tr-system(bannerBackgroundColor, Highlight); --tr-state-accent-tint-text: -tr-system(bannerTextColor, CanvasText); --tr-state-success: #1f7a45; --tr-state-success-text: #ffffff; --tr-state-success-tint: -tr-system(calloutSuccessColor, Canvas); --tr-state-success-tint-text: CanvasText; --tr-state-warning: #e5a50a; --tr-state-warning-text: #241f31; --tr-state-warning-tint: -tr-system(warningBackgroundColor, -tr-warning-background); --tr-state-warning-tint-text: -tr-system(warningTextColor, -tr-warning-text); --tr-state-error: #c01c28; --tr-state-error-text: #ffffff; --tr-state-error-tint: -tr-system(errorBackgroundColor, Canvas); --tr-state-error-tint-text: CanvasText; --tr-state-draft: #77767b; --tr-state-draft-text: #ffffff; --tr-state-draft-tint: #8080801a; --tr-state-draft-tint-text: -tr-system(dimTextColor, GrayText); --tr-state-attention: #813d9c; --tr-state-attention-text: #ffffff; --tr-state-attention-tint: #9141ac33; --tr-state-attention-tint-text: CanvasText</theme-tokens>
+<theme-tokens>--tr-sidebar: -tr-system(sidebarBackgroundColor, -tr-window-background); --tr-app-bar: -tr-system(toolbarBackgroundColor, ButtonFace); --tr-radius-s: 4px; --tr-radius: 6px; --tr-radius-l: 12px; --tr-small-font-size: 12px; --tr-mark: -tr-system(markBackgroundColor, Mark); --tr-icon-size: 16px</theme-tokens>
 <!-- AdwAvatar's 14 colours (Trellis 48a04bd picks one from the name as
      libadwaita does). libadwaita draws each as a top-to-bottom gradient;
      Trellis has no gradients, so each is the darker end, the one its text
