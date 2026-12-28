@@ -167,10 +167,12 @@ GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
 @interface GnomeThemePrimaryMenuStateSync : NSObject
 {
   NSMapTable *_links;     /* copy (retained) -> GnomeThemePrimaryMenuLink */
+  NSMapTable *_copies;    /* original (retained) -> its copy (retained) */
 }
 - (void) linkItem: (NSMenuItem *)item toCopy: (NSMenuItem *)copy;
 - (void) willSend: (NSNotification *)notification;
 - (void) didSend: (NSNotification *)notification;
+- (void) itemChanged: (NSNotification *)notification;
 - (void) stop;
 @end
 
@@ -185,10 +187,13 @@ static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
   if ((self = [super init]) != nil)
     {
       _links = RETAIN ([NSMapTable mapTableWithStrongToStrongObjects]);
+      _copies = RETAIN ([NSMapTable mapTableWithStrongToStrongObjects]);
       [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(willSend:)
                                                    name: NSMenuWillSendActionNotification object: nil];
       [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(didSend:)
                                                    name: NSMenuDidSendActionNotification object: nil];
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(itemChanged:)
+                                                   name: NSMenuDidChangeItemNotification object: nil];
     }
   return self;
 }
@@ -206,6 +211,7 @@ static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
   link->original = RETAIN (item);
   link->menu = RETAIN ([item menu]);
   [_links setObject: link forKey: copy];
+  [_copies setObject: copy forKey: item];
   if ([items count] == [copies count])
     {
       for (i = 0; i < [items count]; i++)
@@ -244,10 +250,34 @@ static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
     }
 }
 
+/* The app changed an original while ☰ shows its copy (libs-gui's
+   -itemChanged:, posted by the original's own menu): the copy takes the
+   original's state, so the open ☰ shows it. Only the state; never while
+   that copy's own action is being sent (-didSend: settles that). The copy
+   changing posts for ☰'s menu, which holds no originals. */
+- (void) itemChanged: (NSNotification *)notification
+{
+  NSMenu *menu = [notification object];
+  NSInteger index = [[[notification userInfo] objectForKey: @"NSMenuItemIndex"] integerValue];
+  NSMenuItem *original, *copy;
+  GnomeThemePrimaryMenuLink *link;
+
+  if (index < 0 || index >= [menu numberOfItems])
+    return;
+  original = (NSMenuItem *)[menu itemAtIndex: index];
+  copy = [_copies objectForKey: original];
+  link = (copy != nil) ? [_links objectForKey: copy] : nil;
+  if (link == nil || link->armed || link->menu != menu)
+    return;
+  if ([copy state] != [original state])
+    [copy setState: [original state]];
+}
+
 - (void) stop
 {
   [[NSNotificationCenter defaultCenter] removeObserver: self];
   [_links removeAllObjects];
+  [_copies removeAllObjects];
 }
 
 - (void) dealloc
@@ -256,6 +286,7 @@ static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
      (done or cancelled). */
   [[NSNotificationCenter defaultCenter] removeObserver: self];
   RELEASE (_links);
+  RELEASE (_copies);
   [super dealloc];
 }
 
