@@ -164,6 +164,7 @@ NSColor *GnomeThemeHeaderBarTextColor(NSWindow *window);
    outside it, or Escape is pressed. Call it after the click that opens it
    has been released. */
 void GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned);
+void GnomeThemeTrackMenuUnder(NSMenu *menu, NSPoint corner, BOOL rightAligned, CGFloat buttonTop);
 /* A press on a narrow menu bar's overflow button (#25), from
    GnomeThemeMenusAndData.m: handles it and returns YES, or returns NO when
    the press is elsewhere. */

@@ -29,6 +29,7 @@
    Services keep working; the copy is made each time it opens, so it shows
    the menu as it is then. */
 
+#include <math.h>
 #import "../GnomeTheme.h"
 #import "../Settings/GnomeThemeMetrics.h"
 
@@ -736,8 +737,58 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 - (CGFloat) _maximumScrollOffset;
 @end
 
+/* Stands in for the screen in libs-gui's placing when the menu goes
+   above its button: the same screen, its visible frame starting at the
+   button's top, so libs-gui cuts the menu there and scrolls the rest. */
+@interface GnomeThemeMenuRoomAbove : NSObject
+{
+  NSScreen *_screen;
+  NSRect _visible;
+}
+- (id) initWithScreen: (NSScreen *)screen visibleFrame: (NSRect)visible;
+- (NSRect) visibleFrame;
+@end
+
+@implementation GnomeThemeMenuRoomAbove
+- (id) initWithScreen: (NSScreen *)screen visibleFrame: (NSRect)visible
+{
+  if ((self = [super init]) != nil)
+    {
+      _screen = RETAIN (screen);
+      _visible = visible;
+    }
+  return self;
+}
+
+- (NSRect) visibleFrame
+{
+  return _visible;
+}
+
+- (id) forwardingTargetForSelector: (SEL)selector
+{
+  return _screen;
+}
+
+- (void) dealloc
+{
+  RELEASE (_screen);
+  [super dealloc];
+}
+@end
+
 void
 GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
+{
+  GnomeThemeTrackMenuUnder (menu, corner, rightAligned, NAN);
+}
+
+/* As GnomeThemeTrackMenu, for a menu opened from a button whose top is
+   at `buttonTop` (screen coordinates; NAN for none): with room for less
+   than three rows below and more above, the menu goes above the button,
+   as a GTK popover flips, instead of sliding over it and the pointer. */
+void
+GnomeThemeTrackMenuUnder(NSMenu *menu, NSPoint corner, BOOL rightAligned, CGFloat buttonTop)
 {
   NSMenuView *menuView = [menu menuRepresentation];
   NSWindow *menuWindow;
@@ -762,9 +813,33 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
       CGFloat hidden = [menuView convertSizeToBase:
         NSMakeSize (0.0, [(id<GnomeThemePrimaryMenuPlacing>)menuView _maximumScrollOffset])].height;
 
+      NSScreen *screen = [menuWindow screen] != nil ? [menuWindow screen] : [NSScreen mainScreen];
+      NSRect room = [screen visibleFrame];
+      CGFloat border = NSHeight (frame) - NSHeight ([menuWindow contentRectForFrameRect: frame]);
+      CGFloat rows = ([menu numberOfItems] > 0) ? NSHeight ([menuView rectOfItemAtIndex: 0]) : 0.0;
+      CGFloat minimum;
+
       frame.size.height += hidden;
-      frame.origin = NSMakePoint (origin.x, corner.y - NSHeight (frame));
-      [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: [menuWindow screen] slide: NO];
+      minimum = MIN (NSHeight (frame), 3.0 * [menuView convertSizeToBase: NSMakeSize (0.0, rows)].height + border);
+      if (isnan (buttonTop) == NO && NSIsEmptyRect (room) == NO
+        && corner.y - NSMinY (room) < minimum && NSMaxY (room) - buttonTop > corner.y - NSMinY (room)
+        && NSMaxY (room) - buttonTop >= minimum)
+        {
+          /* Above: grown up from the button's top; cut at the screen's
+             top, the first rows shown, if it's taller than the room. */
+          GnomeThemeMenuRoomAbove *above = [[GnomeThemeMenuRoomAbove alloc]
+            initWithScreen: screen
+              visibleFrame: NSMakeRect (NSMinX (room), buttonTop, NSWidth (room), NSMaxY (room) - buttonTop)];
+
+          frame.origin = NSMakePoint (origin.x, MIN (buttonTop, NSMaxY (room) - NSHeight (frame)));
+          [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: (NSScreen *)above slide: NO];
+          RELEASE (above);
+        }
+      else
+        {
+          frame.origin = NSMakePoint (origin.x, corner.y - NSHeight (frame));
+          [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: [menuWindow screen] slide: NO];
+        }
     }
   else
     {
@@ -998,8 +1073,8 @@ GnomeThemeOpenPrimaryMenuFromKeyboard (NSWindow *window)
       primary = GnomeThemeCopyPrimaryMenu ();
       if ([primary numberOfItems] > 0)
         {
-          GnomeThemeTrackMenu (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
-                               YES);
+          GnomeThemeTrackMenuUnder (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
+                                    YES, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMaxY (button))].y);
         }
     }
   NS_HANDLER
@@ -1614,6 +1689,24 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
     {
       originalIMP (self, _cmd);
     }
+}
+
+/* A point outside what a vertical menu shows is on none of its rows. A
+   menu cut and scrolled (the csd series' long menus) still has rows past
+   its window's edge, and libs-gui found them for a pointer just outside:
+   with ☰'s menu above the button the pointer, on ☰ under the menu, picked
+   a hidden row, which the keys then started from. */
+- (NSInteger) _overrideNSMenuViewMethod_indexOfItemAtPoint: (NSPoint)point
+{
+  typedef NSInteger (*IndexIMP)(id, SEL, NSPoint);
+  IndexIMP originalIMP = (IndexIMP)GnomeThemeOriginalMethod (_cmd, self, [NSMenuView class]);
+  NSMenuView *menuView = (NSMenuView *)self;
+
+  if ([menuView isHorizontal] == NO && NSMouseInRect (point, [menuView visibleRect], [menuView isFlipped]) == NO)
+    {
+      return -1;
+    }
+  return (originalIMP != NULL) ? originalIMP (self, _cmd, point) : -1;
 }
 
 /* The menu bar's, transient (context, ☰) and pop-up buttons' menus in
