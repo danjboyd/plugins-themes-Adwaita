@@ -729,18 +729,59 @@ GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
 
 @end
 
+/* libs-gui's, private (the csd series' long menus): places a menu's
+   window, cutting it at the screen's edge and scrolling the rest. */
+@protocol GnomeThemePrimaryMenuPlacing
+- (void) _setWindowFrame: (NSRect)frame onScreen: (NSScreen *)screen slide: (BOOL)slide;
+- (CGFloat) _maximumScrollOffset;
+@end
+
 void
 GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
 {
   NSMenuView *menuView = [menu menuRepresentation];
   NSWindow *menuWindow;
   NSEvent *press;
+  NSRect frame;
+  NSRect visible;
+  NSPoint origin;
 
   /* Shown as a context menu is, then moved to the corner. */
   [menu displayTransient];
   menuWindow = [menuView window];
-  [menuWindow setFrameOrigin: NSMakePoint (rightAligned ? corner.x - NSWidth ([menuWindow frame]) : corner.x,
-                                           corner.y - NSHeight ([menuWindow frame]))];
+  frame = [menuWindow frame];
+  origin = NSMakePoint (rightAligned ? corner.x - NSWidth (frame) : corner.x, corner.y - NSHeight (frame));
+  /* Below the corner, as a GTK menu: where libs-gui can (the csd series'
+     long menus), its whole height is placed there and the window cut at
+     the screen's edge, the rest scrolled into view by the keys and the
+     scroller; with room for less than three rows it slides up. Elsewhere
+     it's moved onto the screen, as libs-gui keeps a context menu. */
+  if ([menuView respondsToSelector: @selector(_setWindowFrame:onScreen:slide:)]
+    && [menuView respondsToSelector: @selector(_maximumScrollOffset)])
+    {
+      CGFloat hidden = [menuView convertSizeToBase:
+        NSMakeSize (0.0, [(id<GnomeThemePrimaryMenuPlacing>)menuView _maximumScrollOffset])].height;
+
+      frame.size.height += hidden;
+      frame.origin = NSMakePoint (origin.x, corner.y - NSHeight (frame));
+      [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: [menuWindow screen] slide: NO];
+    }
+  else
+    {
+      visible = [([menuWindow screen] != nil ? [menuWindow screen] : [NSScreen mainScreen]) visibleFrame];
+      if (NSIsEmptyRect (visible) == NO)
+        {
+          if (origin.y < NSMinY (visible))
+            origin.y = NSMinY (visible);
+          if (origin.y + NSHeight (frame) > NSMaxY (visible))
+            origin.y = NSMaxY (visible) - NSHeight (frame);
+          if (origin.x + NSWidth (frame) > NSMaxX (visible))
+            origin.x = NSMaxX (visible) - NSWidth (frame);
+          if (origin.x < NSMinX (visible))
+            origin.x = NSMinX (visible);
+        }
+      [menuWindow setFrameOrigin: origin];
+    }
   /* Tracking starts from a fresh press: in libs-gui 0.32 (commit
      82717eefe) any mouse up ends menu tracking, so the release of the
      click that opened the menu would close it again. (Fixed on master by
