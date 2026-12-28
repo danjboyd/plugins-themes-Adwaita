@@ -105,6 +105,29 @@ GnomeThemePrimaryBarHeightForWindow(NSWindow *window)
   return GnomeThemePrimaryBarHeight;
 }
 
+/* -[NSMenuItem copy] copies the state images too, and a copied default
+   checkmark no longer counts as the default one (it's told by identity), so
+   it was drawn as the stock black image. The copies use the originals'. */
+static void
+GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
+{
+  NSArray *items = [[item submenu] itemArray];
+  NSArray *copies = [[copy submenu] itemArray];
+  NSUInteger i;
+
+  [copy setOnStateImage: [item onStateImage]];
+  [copy setOffStateImage: [item offStateImage]];
+  [copy setMixedStateImage: [item mixedStateImage]];
+  if ([items count] != [copies count])
+    {
+      return;
+    }
+  for (i = 0; i < [items count]; i++)
+    {
+      GnomeThemeShareStateImages ([items objectAtIndex: i], [copies objectAtIndex: i]);
+    }
+}
+
 static NSMenu *
 GnomeThemeCopyPrimaryMenu(void)
 {
@@ -124,6 +147,7 @@ GnomeThemeCopyPrimaryMenu(void)
           continue;
         }
       copy = [item copy];
+      GnomeThemeShareStateImages (item, copy);
       [primary addItem: copy];
       RELEASE (copy);
     }
@@ -138,6 +162,7 @@ GnomeThemeCopyPrimaryMenu(void)
         {
           NSMenuItem *copy = [item copy];
 
+          GnomeThemeShareStateImages (item, copy);
           [primary addItem: copy];
           RELEASE (copy);
         }
