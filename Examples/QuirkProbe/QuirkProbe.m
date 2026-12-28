@@ -9991,6 +9991,238 @@ static NSInteger QuirkProbeMouseStep;
            atStart: NO];
 }
 
+/* E3: a long pop-up opened by a click (keys through the theme's menu
+   tracking, F-M3) against the same list opened by Space (F-M1), walked
+   Down to the end and Up to the start. Rows 0 and 60 (the endpoints) are
+   disabled, 30-31 too, a separator at 45; Item 2 is selected. After each
+   key, while the menu is open (before Escape), the highlighted row must be
+   in view: inside the menu window and the screen. Each step is recorded as
+   index, plus "!" when out of view. */
+static NSMutableArray *QuirkProbeLongSteps;
+static NSInteger QuirkProbeLongStep;
+static NSInteger QuirkProbeLongOut;
+static NSInteger QuirkProbeLongKeys = 64;   /* Down this many, then Up as many */
+
+static BOOL
+QuirkProbeHighlightInView (NSMenuView *menuView, NSInteger index)
+{
+  NSRect row, visible;
+
+  if (index < 0)
+    return NO;
+  row = [menuView convertRect: [menuView rectOfItemAtIndex: index] toView: nil];
+  row.origin = [[menuView window] convertBaseToScreen: row.origin];
+  visible = NSIntersectionRect ([[menuView window] frame], [[[menuView window] screen] visibleFrame]);
+  return NSContainsRect (NSInsetRect (visible, -1, -1), row);
+}
+
+static void
+QuirkProbeLongRecord (NSMenuView *menuView)
+{
+  NSInteger index = [menuView highlightedItemIndex];
+  BOOL inView = QuirkProbeHighlightInView (menuView, index);
+
+  if (inView == NO)
+    QuirkProbeLongOut++;
+  [QuirkProbeLongSteps addObject: [NSString stringWithFormat: @"%ld%@", (long)index, inView ? @"" : @"!"]];
+}
+
+static NSPopUpButton *
+QuirkProbeLongPopUp (NSRect frame, NSInteger selected)
+{
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: frame pullsDown: NO]);
+  NSInteger i;
+
+  [popUp setAutoenablesItems: NO];
+  for (i = 0; i < 60; i++)
+    [popUp addItemWithTitle: [NSString stringWithFormat: @"Item %ld", (long)i]];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 45];
+  /* 61 rows: 0 and 60 the endpoints, both disabled; 30, 31 disabled. */
+  [[popUp itemAtIndex: 0] setEnabled: NO];
+  [[popUp itemAtIndex: 30] setEnabled: NO];
+  [[popUp itemAtIndex: 31] setEnabled: NO];
+  [[popUp itemAtIndex: 60] setEnabled: NO];
+  [popUp selectItemAtIndex: selected];
+  return popUp;
+}
+
+/* Summary of a walk: where Down stopped, where Up stopped, rows out of view. */
+static NSString *
+QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
+{
+  NSInteger n = [steps count];
+
+  *downEnd = n > QuirkProbeLongKeys ? [[steps objectAtIndex: QuirkProbeLongKeys] integerValue] : -9;
+  *upEnd = n > 0 ? [[steps lastObject] integerValue] : -9;
+  return [NSString stringWithFormat: @"open %@; Down stopped at %ld, Up at %ld; %ld of %ld steps out of view; steps %@",
+    n > 0 ? [steps objectAtIndex: 0] : @"-", (long)*downEnd, (long)*upEnd, (long)QuirkProbeLongOut, (long)(n > 0 ? n - 1 : 0),
+    [steps componentsJoinedByString: @" "]];
+}
+
+- (void) popUpLongTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = [[QuirkProbeMousePopUp menu] menuRepresentation];
+  NSWindow *window = [QuirkProbeMousePopUp window];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+
+  QuirkProbeLongRecord (menuView);
+  if (QuirkProbeLongStep < 2 * QuirkProbeLongKeys)
+    {
+      NSString *key = QuirkProbeLongStep < QuirkProbeLongKeys ? down : up;
+
+      [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                     windowNumber: [[menuView window] windowNumber] context: nil characters: key
+                      charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]
+               atStart: NO];
+      QuirkProbeLongStep++;
+      [self after: 0.05 perform: @selector(popUpLongTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+/* One walk: by click (YES) or Space; returns the summary and sets the ends. */
+- (NSString *) popUpLongWalkByClick: (BOOL)byClick selected: (NSInteger)selected
+                            downEnd: (NSInteger *)downEnd upEnd: (NSInteger *)upEnd landedBad: (NSInteger *)bad
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160)
+                                     title: byClick ? @"QuirkProbe Long Click" : @"QuirkProbe Long Space"];
+  NSPopUpButton *popUp = QuirkProbeLongPopUp (NSMakeRect (20, 60, 200, 34), selected);
+  NSMenuView *menuView;
+  NSString *summary;
+  NSInteger i;
+
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+  QuirkProbeLongStep = 0;
+  QuirkProbeLongOut = 0;
+  menuView = [[popUp menu] menuRepresentation];
+  if (byClick)
+    {
+      NSRect inWindow = [popUp convertRect: [popUp bounds] toView: nil];
+      NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (NSMidX (inWindow), NSMidY (inWindow))
+                                     modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                       eventNumber: 0 clickCount: 1 pressure: 1];
+
+      QuirkProbeMousePopUp = popUp;
+      /* The real pointer where the click is: libs-gui's tracking reads it
+         (mouseLocationOutsideOfEventStream), and a pointer left elsewhere
+         by an earlier check lands on another row of the tall menu, or on
+         its autoscroll edge, which ends tracking at the release. */
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: [click locationInWindow]]
+                                  onScreen: [[window screen] screenNumber]];
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: [click locationInWindow] modifierFlags: 0
+                                          timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                        eventNumber: 0 clickCount: 1 pressure: 0]
+               atStart: NO];
+      [self after: 0.3 perform: @selector(popUpLongTick:) mode: NSEventTrackingRunLoopMode];
+      [popUp mouseDown: click];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+      QuirkProbeMousePopUp = nil;
+    }
+  else
+    {
+      NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+      NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: @" "
+                    charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+      if ([[menuView window] isVisible] == NO)
+        {
+          [window orderOut: nil];
+          *downEnd = *upEnd = -9;
+          return @"Space didn't open the pop-up";
+        }
+      QuirkProbeLongRecord (menuView);
+      for (i = 0; i < 2 * QuirkProbeLongKeys; i++)
+        {
+          NSString *key = i < QuirkProbeLongKeys ? down : up;
+
+          [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil characters: key
+                        charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]];
+          QuirkProbeLongRecord (menuView);
+        }
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: @"\e"
+                    charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+    }
+  *bad = 0;
+  for (i = 1; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+    {
+      NSInteger index = [[QuirkProbeLongSteps objectAtIndex: i] integerValue];
+      NSMenuItem *item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+
+      if (item != nil && ([item isSeparatorItem] || [item isEnabled] == NO))
+        (*bad)++;
+    }
+  summary = [NSString stringWithFormat: @"%@; selected after it closed %ld, menu window %@",
+    QuirkProbeLongSummary (QuirkProbeLongSteps, downEnd, upEnd), (long)[popUp indexOfSelectedItem],
+    NSStringFromRect ([[menuView window] frame])];
+  [[menuView window] orderOut: nil];
+  [window orderOut: nil];
+  return summary;
+}
+
+- (void) checkPopUpKeysLong
+{
+  int mode;
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 1);
+      NSString *name = byClick ? @"popup-keys-long-click" : @"popup-keys-long-space";
+      NSInteger downEnd, upEnd, bad = 0;
+      NSString *summary = [self popUpLongWalkByClick: byClick selected: 2 downEnd: &downEnd upEnd: &upEnd landedBad: &bad];
+      NSString *detail = [NSString stringWithFormat: @"61 rows, 0 and 60 disabled, 30-31 disabled, separator 45, Item 2 selected; want Down to stop at 59 and Up at 1, every step in view, none on an unusable row (%ld were): %@",
+        (long)bad, summary];
+
+      if ([summary hasPrefix: @"Space didn't"])
+        [self skip: name detail: summary];
+      else if (downEnd == 59 && upEnd == 1 && QuirkProbeLongOut == 0 && bad == 0)
+        [self pass: name detail: detail];
+      else
+        [self fail: name detail: detail];
+    }
+}
+
+/* Stretch: Item 50 selected, a deep row: when it opens, the highlighted
+   (or, with none, the selected) row is in view, by click and by Space. */
+- (void) checkPopUpKeysLongDeep
+{
+  int mode;
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 1);
+      NSString *name = byClick ? @"popup-keys-deep-click" : @"popup-keys-deep-space";
+      NSInteger saved = QuirkProbeLongKeys, downEnd, upEnd, bad = 0;
+      NSString *summary;
+
+      QuirkProbeLongKeys = 2;   /* Down 2, Up 2: 50 → 52 (51, 52) → 50 */
+      summary = [self popUpLongWalkByClick: byClick selected: 51 downEnd: &downEnd upEnd: &upEnd landedBad: &bad];
+      QuirkProbeLongKeys = saved;
+      if ([summary hasPrefix: @"Space didn't"])
+        [self skip: name detail: summary];
+      else if (QuirkProbeLongOut == 0 && downEnd == 53 && upEnd == 51)
+        [self pass: name detail: [NSString stringWithFormat: @"row 51 (Item 50) selected; want Down 2 to 53, Up 2 to 51, all in view: %@", summary]];
+      else
+        [self fail: name detail: [NSString stringWithFormat: @"row 51 (Item 50) selected; want Down 2 to 53, Up 2 to 51, all in view: %@", summary]];
+    }
+}
+
 - (void) checkPopUpKeysMouseOpened
 {
   NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Click"];
@@ -15151,6 +15383,8 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkPopUpKeys];
       [self checkPopUpKeysScrolled];
       [self checkPopUpKeysMouseOpened];
+      [self checkPopUpKeysLong];
+      [self checkPopUpKeysLongDeep];
       [self finish];
       return;
     }
