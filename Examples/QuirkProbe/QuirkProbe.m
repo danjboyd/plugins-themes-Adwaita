@@ -10578,6 +10578,7 @@ QuirkProbeBarVisibleMenu (NSString *title)
 static NSInteger QuirkProbeBarLongKeys = 0;
 static NSString *QuirkProbeBarLongFrame = nil;
 static BOOL QuirkProbeBarLongFrameOK = NO;
+static CGFloat QuirkProbeBarLongTitleBottom = 0;   /* screen y of the title's bottom */
 
 - (void) barLongTick: (NSTimer *)timer
 {
@@ -10598,7 +10599,8 @@ static BOOL QuirkProbeBarLongFrameOK = NO;
       NSRect frame = [[view window] frame];
 
       ASSIGN (QuirkProbeBarLongFrame, NSStringFromRect (frame));
-      QuirkProbeBarLongFrameOK = NSContainsRect (NSInsetRect ([[[view window] screen] visibleFrame], -0.5, -0.5), frame);
+      QuirkProbeBarLongFrameOK = NSContainsRect (NSInsetRect ([[[view window] screen] visibleFrame], -0.5, -0.5), frame)
+        && NSMaxY (frame) <= QuirkProbeBarLongTitleBottom + 1.0;
     }
   else
     QuirkProbeLongRecord (view);
@@ -10684,6 +10686,7 @@ static BOOL QuirkProbeBarLongFrameOK = NO;
   QuirkProbeDropStaleKeys ();
   title = [barView convertRect: [barView rectOfItemAtIndex: index] toView: nil];
   point = NSMakePoint (NSMidX (title), NSMidY (title));
+  QuirkProbeBarLongTitleBottom = [window convertBaseToScreen: NSMakePoint (NSMinX (title), NSMinY (title))].y;
   [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
                               onScreen: [[window screen] screenNumber]];
   [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
@@ -10703,8 +10706,8 @@ static BOOL QuirkProbeBarLongFrameOK = NO;
     maxRow = MAX (maxRow, [[QuirkProbeLongSteps objectAtIndex: i] integerValue]);
   summary = [QuirkProbeLongSteps componentsJoinedByString: @" "];
   [self barLongRecord: QuirkProbeBarLongFrameOK name: @"menubar-long-place"
-        detail: [NSString stringWithFormat: @"Long's window %@ (want on the screen %@)", QuirkProbeBarLongFrame,
-                          NSStringFromRect ([[window screen] visibleFrame])]];
+        detail: [NSString stringWithFormat: @"Long's window %@ (want on the screen %@, its top at or under the title's bottom %.0f)", QuirkProbeBarLongFrame,
+                          NSStringFromRect ([[window screen] visibleFrame]), QuirkProbeBarLongTitleBottom]];
   [self barLongRecord: ([QuirkProbeLongSteps count] >= 60 && QuirkProbeLongOut == 0 && maxRow == 59 && QuirkProbeEscapeNeededClick == NO)
           name: @"menubar-long-keys"
         detail: [NSString stringWithFormat: @"70 Downs: want every step in view (%ld were not), the last row reached (%ld), Escape to close (%@): %@",
