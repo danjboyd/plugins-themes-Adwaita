@@ -10553,6 +10553,167 @@ QuirkProbePrimaryLongUnusable (NSInteger index)
     || [[QuirkProbePrimaryLongUsable objectAtIndex: index] boolValue] == NO;
 }
 
+
+/* Goal 3088: a long menu in the menu-bar style (the other case goal 3020
+   left out). A window's in-window menu bar with "Long" (60 rows, Row 0..59)
+   and "Other"; a click on "Long" opens it under its title; 70 Downs, then
+   Escape. Each step's row must be in view on the screen, and the menu's
+   window on the screen. Moves the pointer: only on the probe's own Xvfb. */
+static NSMenuView *
+QuirkProbeBarVisibleMenu (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+static NSInteger QuirkProbeBarLongKeys = 0;
+static NSString *QuirkProbeBarLongFrame = nil;
+static BOOL QuirkProbeBarLongFrameOK = NO;
+
+- (void) barLongTick: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeBarVisibleMenu (@"Row 1");
+
+  if (view == nil)
+    {
+      if (QuirkProbeBarLongKeys == 0)
+        {
+          [QuirkProbeLongSteps addObject: @"closed"];
+          QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+          [timer invalidate];
+        }
+      return;
+    }
+  if (QuirkProbeBarLongKeys == 0)
+    {
+      NSRect frame = [[view window] frame];
+
+      ASSIGN (QuirkProbeBarLongFrame, NSStringFromRect (frame));
+      QuirkProbeBarLongFrameOK = NSContainsRect (NSInsetRect ([[[view window] screen] visibleFrame], -0.5, -0.5), frame);
+    }
+  else
+    QuirkProbeLongRecord (view);
+  if (QuirkProbeBarLongKeys < 70)
+    {
+      QuirkProbeBarLongKeys++;
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+      return;
+    }
+  [timer invalidate];
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) barLongRecord: (BOOL)ok name: (NSString *)name detail: (NSString *)detail
+{
+  if (ok)
+    [self pass: name detail: detail];
+  else
+    [self fail: name detail: detail];
+}
+
+- (void) checkMenuBarLong
+{
+  NSMenu *original, *bar, *longMenu;
+  NSMenuItem *holder;
+  NSWindow *window;
+  NSMenuView *barView = nil;
+  NSEnumerator *enumerator;
+  NSView *view;
+  NSInteger i, index, maxRow = -1;
+  NSTimer *ticker, *fallback;
+  NSRect title;
+  NSPoint point;
+  NSString *summary;
+
+  if (QuirkProbeUsesPrimaryMenu ())
+    {
+      [self skip: @"menubar-long" detail: @"needs -GnomeThemeMenuStyle menubar"];
+      return;
+    }
+  if ([[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeOwnsDisplay"] == NO)
+    {
+      [self skip: @"menubar-long" detail: @"moves the pointer: only on the probe's own Xvfb"];
+      return;
+    }
+  original = RETAIN ([NSApp mainMenu]);
+  bar = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"QuirkProbe"]);
+  longMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Long"]);
+  for (i = 0; i < 60; i++)
+    [[longMenu addItemWithTitle: [NSString stringWithFormat: @"Row %ld", (long)i] action: @selector(description) keyEquivalent: @""]
+      setTarget: self];
+  holder = [bar addItemWithTitle: @"Long" action: NULL keyEquivalent: @""];
+  [bar setSubmenu: longMenu forItem: holder];
+  holder = [bar addItemWithTitle: @"Other" action: NULL keyEquivalent: @""];
+  [bar setSubmenu: AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Other"]) forItem: holder];
+  [NSApp setMainMenu: bar];
+  window = [self windowWithFrame: NSMakeRect (100, 500, 420, 200) title: @"QuirkProbe Menu Bar Long"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  enumerator = [[[[window contentView] superview] subviews] objectEnumerator];
+  while ((view = [enumerator nextObject]) != nil && barView == nil)
+    {
+      NSMenuView *found = (NSMenuView *)QuirkProbeFindViewOfClass (view, [NSMenuView class]);
+
+      if (found != nil && [found isHorizontal])
+        barView = found;
+    }
+  index = [bar indexOfItemWithTitle: @"Long"];
+  if (barView == nil || index < 0)
+    {
+      [self fail: @"menubar-long" detail: @"no in-window menu bar with Long"];
+      [window orderOut: nil];
+      [NSApp setMainMenu: original];
+      RELEASE (original);
+      return;
+    }
+  ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+  QuirkProbeLongOut = 0;
+  QuirkProbeBarLongKeys = 0;
+  ASSIGN (QuirkProbeBarLongFrame, @"not seen");
+  QuirkProbeBarLongFrameOK = NO;
+  QuirkProbeDropStaleKeys ();
+  title = [barView convertRect: [barView rectOfItemAtIndex: index] toView: nil];
+  point = NSMakePoint (NSMidX (title), NSMidY (title));
+  [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
+                              onScreen: [[window screen] screenNumber]];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  ticker = [NSTimer timerWithTimeInterval: 0.06 target: self selector: @selector(barLongTick:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: ticker forMode: NSEventTrackingRunLoopMode];
+  QuirkProbeEscapeNeededClick = NO;
+  fallback = [NSTimer timerWithTimeInterval: 8.0 target: self selector: @selector(keysCloseByClick:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [barView mouseDown: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1]];
+  [ticker invalidate];
+  [fallback invalidate];
+  QuirkProbeDispatchQueued ();
+  for (i = 0; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+    maxRow = MAX (maxRow, [[QuirkProbeLongSteps objectAtIndex: i] integerValue]);
+  summary = [QuirkProbeLongSteps componentsJoinedByString: @" "];
+  [self barLongRecord: QuirkProbeBarLongFrameOK name: @"menubar-long-place"
+        detail: [NSString stringWithFormat: @"Long's window %@ (want on the screen %@)", QuirkProbeBarLongFrame,
+                          NSStringFromRect ([[window screen] visibleFrame])]];
+  [self barLongRecord: ([QuirkProbeLongSteps count] >= 60 && QuirkProbeLongOut == 0 && maxRow == 59 && QuirkProbeEscapeNeededClick == NO)
+          name: @"menubar-long-keys"
+        detail: [NSString stringWithFormat: @"70 Downs: want every step in view (%ld were not), the last row reached (%ld), Escape to close (%@): %@",
+                          (long)QuirkProbeLongOut, (long)maxRow, QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did", summary]];
+  [window orderOut: nil];
+  [NSApp setMainMenu: original];
+  RELEASE (original);
+}
+
 - (void) checkPrimaryMenuLong
 {
   NSMenu *original;
@@ -15833,6 +15994,12 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       return;
     }
   /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menubar-long"])
+    {
+      [self checkMenuBarLong];
+      [self finish];
+      return;
+    }
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
     {
       [self checkPopUpKeys];
