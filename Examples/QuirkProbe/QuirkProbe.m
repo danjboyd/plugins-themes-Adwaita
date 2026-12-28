@@ -8305,6 +8305,204 @@ QuirkProbeDispatchQueued (void)
   return QuirkProbeEscapeNeededClick;
 }
 
+/* ☰'s ticks: the theme draws a ticked item's mark in the accent, unless
+   the app gave the item an image of its own. ☰ shows copies of the menu
+   bar's items, so a copy must still count as using the default mark.
+   Rows in ☰ (the menu bar's top level): on, mixed, and on with a custom
+   (magenta) image; a submenu's on row, opened with Down and Right. Each
+   row's state column is classified: accent, darker than the row (libs-gui's
+   black image) or magenta. */
+static NSMutableDictionary *QuirkProbeTickRows;
+
+static NSMenuView *
+QuirkProbeVisibleMenuViewWithItem (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+
+static void
+QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
+{
+  NSInteger index = [[menuView menu] indexOfItemWithTitle: title];
+  NSBitmapImageRep *rep;
+  NSRect row;
+  NSUInteger bg[3], px[3], accent = 0, dark = 0, magenta = 0;
+  NSInteger x, y, bgSum;
+
+  if (index < 0)
+    return;
+  /* The window's frame, so the menu's background is under the row. */
+  {
+    NSView *frameView = [[[menuView window] contentView] superview];
+
+    rep = QuirkProbeRender (frameView);
+    row = [frameView convertRect: [menuView rectOfItemAtIndex: index] fromView: menuView];
+    /* In the image's pixels: y from the top. */
+    if ([frameView isFlipped] == NO)
+      row.origin.y = NSHeight ([frameView bounds]) - NSMaxY (row);
+  }
+  QuirkProbePixelAt (rep, (NSInteger)NSMaxX (row) - 6, (NSInteger)NSMidY (row), bg);
+  bgSum = bg[0] + bg[1] + bg[2];
+  /* The state column: the row's first 34 pt. */
+  for (y = (NSInteger)NSMinY (row) + 2; y < (NSInteger)NSMaxY (row) - 2; y++)
+    for (x = (NSInteger)NSMinX (row); x < (NSInteger)NSMinX (row) + 34; x++)
+      {
+        NSInteger r, g, b;
+
+        QuirkProbePixelAt (rep, x, y, px);
+        r = px[0]; g = px[1]; b = px[2];
+        if (r > 180 && b > 180 && g < 100)
+          magenta++;
+        else if (b - r > 50 && b > 120)
+          accent++;
+        else if (r + g + b < bgSum - 60)
+          dark++;
+      }
+  [QuirkProbeTickRows setObject: [NSString stringWithFormat: @"accent %lu, dark %lu, magenta %lu",
+                                   (unsigned long)accent, (unsigned long)dark, (unsigned long)magenta]
+                         forKey: title];
+}
+
+- (void) ticksInspectSubmenu: (NSTimer *)timer
+{
+  NSMenuView *sub = QuirkProbeVisibleMenuViewWithItem (@"Sub tick");
+
+  if (sub != nil)
+    QuirkProbeClassifyTick (sub, @"Sub tick");
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksInspect: (NSTimer *)timer
+{
+  NSMenuView *primary = QuirkProbeVisibleMenuViewWithItem (@"Probe Ticks");
+  NSInteger i, downs;
+
+  QuirkProbeKeysMenuSeen = (primary != nil);
+  if (primary == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  QuirkProbeClassifyTick (primary, @"Tick on");
+  QuirkProbeClassifyTick (primary, @"Tick mixed");
+  QuirkProbeClassifyTick (primary, @"Tick custom");
+  /* Down to "Probe Ticks" (from nothing highlighted, the first Down
+     highlights the first row), then Right into its submenu. */
+  downs = [[primary menu] indexOfItemWithTitle: @"Probe Ticks"] + 1;
+  for (i = 0; i < downs; i++)
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+  [self after: 0.5 perform: @selector(ticksInspectSubmenu:) mode: NSEventTrackingRunLoopMode];
+}
+
+- (void) checkPrimaryMenuTicks
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenu *appMenu = [[mainMenu itemAtIndex: 0] submenu];
+  NSMenuItem *on, *mixed, *custom, *ticksItem, *sub, *plain;
+  NSMenu *ticksMenu;
+  NSWindow *window;
+  NSView *button;
+  NSString *names[4] = { @"Tick on", @"Tick mixed", @"Sub tick", @"Tick custom" };
+  NSMutableArray *parts = [NSMutableArray array];
+  BOOL ok = YES;
+  int i;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-ticks" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  if (appMenu == nil)
+    {
+      [self skip: @"menu-ticks" detail: @"no application menu"];
+      return;
+    }
+  on = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick on" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  mixed = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick mixed" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  custom = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick custom" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  [on setState: NSOnState];
+  [mixed setState: NSMixedState];
+  [custom setOnStateImage: [self magentaImage]];
+  [custom setState: NSOnState];
+  /* At the menu bar's top level: ☰ shows copies of those. */
+  [mainMenu addItem: on];
+  [mainMenu addItem: mixed];
+  [mainMenu addItem: custom];
+  ticksMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Probe Ticks"]);
+  plain = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Sub first" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  sub = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Sub tick" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  [sub setState: NSOnState];
+  [ticksMenu addItem: plain];
+  [ticksMenu addItem: sub];
+  ticksItem = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Probe Ticks" action: NULL keyEquivalent: @""]);
+  [ticksItem setSubmenu: ticksMenu];
+  [mainMenu addItem: ticksItem];
+
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu Ticks"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  if (button != nil)
+    {
+      QuirkProbeDropStaleKeys ();
+      [self keysOpenMenuOf: button in: window then: @selector(ticksInspect:)];
+      QuirkProbeDispatchQueued ();
+    }
+  [mainMenu removeItem: on];
+  [mainMenu removeItem: mixed];
+  [mainMenu removeItem: custom];
+  [mainMenu removeItem: ticksItem];
+  [window orderOut: nil];
+  if (button == nil)
+    {
+      [self skip: @"menu-ticks" detail: @"no ☰ in the window"];
+      return;
+    }
+  for (i = 0; i < 4; i++)
+    {
+      NSString *found = [QuirkProbeTickRows objectForKey: names[i]];
+      NSInteger accent = 0, dark = 0, magenta = 0;
+
+      if (found == nil)
+        {
+          [parts addObject: [NSString stringWithFormat: @"%@: not shown", names[i]]];
+          ok = NO;
+          continue;
+        }
+      sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+      [parts addObject: [NSString stringWithFormat: @"%@: %@", names[i], found]];
+      if (i < 3 && (accent < 4 || dark >= accent || magenta > 0))
+        ok = NO;
+      if (i == 3 && (magenta < 10 || accent > 0))
+        ok = NO;
+    }
+  if (ok)
+    [self pass: @"menu-ticks" detail: [NSString stringWithFormat: @"want the accent mark on, mixed and in a submenu, the app's own image kept: %@",
+      [parts componentsJoinedByString: @"; "]]];
+  else
+    [self fail: @"menu-ticks" detail: [NSString stringWithFormat: @"want the accent mark on, mixed and in a submenu, the app's own image kept: %@",
+      [parts componentsJoinedByString: @"; "]]];
+}
+
+- (void) noteMenuTick: (id)sender
+{
+}
+
 - (void) checkMenuKeys
 {
   NSWindow *window;
@@ -13865,6 +14063,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-keys"])
     {
       [self checkMenuKeys];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly menu-ticks: ☰'s ticked items (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-ticks"])
+    {
+      [self checkPrimaryMenuTicks];
       [self finish];
       return;
     }
