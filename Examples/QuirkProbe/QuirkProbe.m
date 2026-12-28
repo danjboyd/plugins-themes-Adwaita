@@ -127,6 +127,44 @@ QuirkProbeUsesPrimaryMenu(void)
 }
 @end
 
+/* A vertical scroller on the left by geometry alone, as Trellis's
+   right-to-left scroll views lay it out: after the theme's -tile, the
+   strip goes to the left edge inside the border and the clip view to the
+   rest. Text direction plays no part. */
+@interface QuirkProbeLeftStripScrollView : NSScrollView
+@end
+
+@implementation QuirkProbeLeftStripScrollView
+- (void) tile
+{
+  NSScroller *scroller;
+  NSRect strip, clip;
+
+  [super tile];
+  scroller = [self verticalScroller];
+  if ([self hasVerticalScroller] == NO || scroller == nil || [scroller superview] != self)
+    {
+      return;
+    }
+  strip = [scroller frame];
+  clip = [[self contentView] frame];
+  if (NSMidX (strip) < NSMidX ([self bounds]))
+    {
+      return;
+    }
+  /* Mirror the strip and the clip view inside the same span. */
+  {
+    CGFloat left = MIN (NSMinX (clip), NSMinX (strip));
+    CGFloat right = MAX (NSMaxX (clip), NSMaxX (strip));
+
+    strip.origin.x = left + (right - NSMaxX (strip));
+    clip.origin.x = left + (right - NSMaxX (clip));
+  }
+  [scroller setFrame: strip];
+  [[self contentView] setFrame: clip];
+}
+@end
+
 /* Ink extent of the pixels a test accepts, in pixels. */
 typedef struct
 {
@@ -15453,6 +15491,96 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     }
 }
 
+/* The overlay slider hugs the strip's outer edge (the window side) on
+   whichever side the strip is: on the right as libs-gui lays it out, and
+   on the left as a right-to-left Trellis scroll view mirrors it. The left
+   strip is placed by geometry (QuirkProbeLeftStripScrollView), not by
+   text direction. Measured shown at rest: the pixels in the strip that
+   change when the content scrolls, from the strip's outer edge. The two
+   sides mirror exactly: both edges sit on whole pixels either way. */
+- (void) checkOverlayScrollerSides
+{
+  NSString *names[2] = { @"right", @"left" };
+  NSInteger outer[2] = { -1, -1 }, inner[2] = { -1, -1 }, width[2] = { 0, 0 };
+  NSRect strips[2];
+  NSString *detail;
+  int side;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-scroller-sides" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (side = 0; side < 2; side++)
+    {
+      Class class = side == 0 ? [NSScrollView class] : [QuirkProbeLeftStripScrollView class];
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 200, 300, 200)
+                                         title: [NSString stringWithFormat: @"Probe Overlay %@", names[side]]];
+      NSScrollView *scrollView = AUTORELEASE ([[class alloc] initWithFrame: NSMakeRect (10, 10, 280, 180)]);
+      NSView *document = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 280, 1000)]);
+      NSBitmapImageRep *before, *after;
+      NSInteger x, y, minX = NSIntegerMax, maxX = NSIntegerMin;
+      NSUInteger a[3], b[3];
+      NSRect strip;
+
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setBorderType: NSBezelBorder];
+      [document setAutoresizingMask: NSViewWidthSizable];
+      [scrollView setDocumentView: document];
+      [[window contentView] addSubview: scrollView];
+      [window orderFront: nil];
+      [scrollView tile];
+      [window display];
+      strip = [[scrollView verticalScroller] frame];
+      strips[side] = strip;
+      before = QuirkProbeRender (scrollView);
+      [document scrollPoint: NSMakePoint (0, 300)];
+      [window display];
+      after = QuirkProbeRender (scrollView);
+      for (y = (NSInteger)NSMinY (strip); y < (NSInteger)NSMaxY (strip); y++)
+        {
+          for (x = (NSInteger)NSMinX (strip); x < (NSInteger)NSMaxX (strip); x++)
+            {
+              QuirkProbePixelAt (before, x, y, a);
+              QuirkProbePixelAt (after, x, y, b);
+              if (labs ((NSInteger)(a[0] + a[1] + a[2]) - (NSInteger)(b[0] + b[1] + b[2])) > 30)
+                {
+                  minX = MIN (minX, x);
+                  maxX = MAX (maxX, x);
+                }
+            }
+        }
+      if (minX <= maxX)
+        {
+          NSInteger fromLeft = minX - (NSInteger)NSMinX (strip);
+          NSInteger fromRight = (NSInteger)NSMaxX (strip) - 1 - maxX;
+
+          outer[side] = side == 0 ? fromRight : fromLeft;
+          inner[side] = side == 0 ? fromLeft : fromRight;
+          width[side] = maxX - minX + 1;
+        }
+      [window orderOut: nil];
+    }
+  detail = [NSString stringWithFormat: @"right strip %@: slider %ld px wide, %ld from the outer edge, %ld from the inner; "
+    @"left strip %@: slider %ld px wide, %ld from the outer edge, %ld from the inner",
+    NSStringFromRect (strips[0]), (long)width[0], (long)outer[0], (long)inner[0],
+    NSStringFromRect (strips[1]), (long)width[1], (long)outer[1], (long)inner[1]];
+  if (NSMaxX (strips[1]) > NSMidX (strips[0]) - 100.0)
+    {
+      [self fail: @"overlay-scroller-sides" detail: [@"the left strip isn't on the left; " stringByAppendingString: detail]];
+    }
+  else if (outer[0] >= 0 && outer[1] >= 0 && width[0] > 0 && labs (width[0] - width[1]) <= 1
+    && outer[0] <= 5 && outer[0] == outer[1] && inner[0] == inner[1])
+    {
+      [self pass: @"overlay-scroller-sides" detail: detail];
+    }
+  else
+    {
+      [self fail: @"overlay-scroller-sides" detail: detail];
+    }
+}
+
 /* A window manager asked to close a header-bar window (Alt+F4) kills the
    app unless the window lists WM_DELETE_WINDOW, which libs-back lists only
    for windows it decorates. The theme lists it for closable windows and
@@ -15996,6 +16124,14 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self finish];
       return;
     }
+  /* -ProbeOnly overlay-sides: the overlay slider on a right and a left strip. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"overlay-sides"])
+    {
+      [self checkOverlayScrollers];
+      [self checkOverlayScrollerSides];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menubar-long"])
     {
@@ -16184,6 +16320,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkMenuSeparatorAndShortcut];
       [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayScrollerSides];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
@@ -16316,6 +16453,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkWindowManagerClose];
   [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayScrollerSides];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
