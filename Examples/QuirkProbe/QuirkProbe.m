@@ -9154,6 +9154,109 @@ QuirkProbeStateName (NSInteger state)
   QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
 }
 
+
+/* Goal 3088: a context menu's item chosen with Return runs through the
+   same queued run as ☰'s, with no ☰ links. A right click opens the menu,
+   Down keys reach "Ctx toggle", Return chooses it. The item (the app's
+   own; context menus aren't copies) is the sender: its action toggles it
+   once, and the queued run lets it go: its retain count is back where it
+   was. A second case cancels the queued run: nothing runs, and the count
+   is back too. */
+static NSInteger QuirkProbeCtxIndex = 0;
+static NSUInteger QuirkProbeCtxPending = 0;   /* the count while the run is queued */
+
+- (void) ctxChoose: (NSTimer *)timer
+{
+  NSMenu *menu = [timer userInfo];
+  NSInteger k;
+
+  for (k = 0; k <= QuirkProbeCtxIndex; k++)
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey (@"\r", 36);
+  QuirkProbeKeysMenuSeen = [[[menu menuRepresentation] window] isVisible];
+}
+
+- (void) ctxFallback: (NSTimer *)timer
+{
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+/* Returns the item's retain count once all has run; *runs, *state and
+   *before (the count before opening) filled in. */
+- (NSUInteger) ctxCaseIn: (NSWindow *)window cancel: (BOOL)cancel
+                    runs: (NSInteger *)runs state: (NSInteger *)state before: (NSUInteger *)before
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Context"]);
+  NSMenuItem *item;
+  NSPoint point = NSMakePoint (200, 150);
+  NSEvent *press = [NSEvent mouseEventWithType: NSRightMouseDown location: point modifierFlags: 0 timestamp: 0
+                                  windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                    clickCount: 1 pressure: 1];
+  NSTimer *step, *fallback;
+  NSUInteger after;
+
+  [menu addItemWithTitle: @"Ctx first" action: @selector(syncNothing:) keyEquivalent: @""];
+  item = [menu addItemWithTitle: @"Ctx toggle" action: @selector(syncToggleSender:) keyEquivalent: @""];
+  [[menu itemAtIndex: 0] setTarget: self];
+  [item setTarget: self];
+  [item setState: NSOnState];
+  [item setState: NSOffState];
+  RETAIN (item);   /* ours, so it outlives the menu for the count */
+  QuirkProbeCtxIndex = 1;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeKeysMenuSeen = NO;
+  QuirkProbeDropStaleKeys ();
+  *before = [item retainCount];
+  step = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(ctxChoose:) userInfo: menu repeats: NO];
+  fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(ctxFallback:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: step forMode: NSEventTrackingRunLoopMode];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [NSMenu popUpContextMenu: menu withEvent: press forView: [window contentView]];
+  [step invalidate];
+  [fallback invalidate];
+  QuirkProbeCtxPending = [item retainCount];
+  if (cancel)
+    {
+      Class runner = NSClassFromString (@"GnomeThemeMenuEscape");
+
+      if (runner != Nil)
+        [[NSRunLoop currentRunLoop] cancelPerformSelectorsWithTarget: runner];
+    }
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  *runs = QuirkProbeSyncRuns;
+  *state = [item state];
+  after = [item retainCount];
+  RELEASE (item);
+  return after;
+}
+
+- (void) checkContextMenuReturn
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (100, 200, 420, 300) title: @"QuirkProbe Context Return"];
+  NSInteger runs, state;
+  NSUInteger before, after;
+
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+
+  after = [self ctxCaseIn: window cancel: NO runs: &runs state: &state before: &before];
+  [self record: (QuirkProbeKeysMenuSeen && runs == 1 && state == NSOnState && after == before)
+          name: @"context-return-runs"
+        detail: [NSString stringWithFormat: @"menu seen %@; Return on a context menu row whose action toggles its sender: ran %ld (want 1); the item is %@ (want on); retain count %lu before, %lu while queued, %lu after (want before = after)",
+                          QuirkProbeKeysMenuSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state),
+                          (unsigned long)before, (unsigned long)QuirkProbeCtxPending, (unsigned long)after]];
+
+  after = [self ctxCaseIn: window cancel: YES runs: &runs state: &state before: &before];
+  [self record: (QuirkProbeKeysMenuSeen && runs == 0 && state == NSOffState && after == before)
+          name: @"context-return-cancelled"
+        detail: [NSString stringWithFormat: @"menu seen %@; Return, then the queued run cancelled: ran %ld (want 0); the item is %@ (want off); retain count %lu before, %lu while queued, %lu after (want before = after)",
+                          QuirkProbeKeysMenuSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state),
+                          (unsigned long)before, (unsigned long)QuirkProbeCtxPending, (unsigned long)after]];
+  [window orderOut: nil];
+}
+
 - (void) checkPrimaryMenuTickStates
 {
   NSMenu *mainMenu = [NSApp mainMenu];
@@ -14850,6 +14953,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     {
       [self checkPrimaryMenuTicks];
       [self checkPrimaryMenuTickStates];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly context-return: a context menu's item chosen with Return. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"context-return"])
+    {
+      [self checkContextMenuReturn];
       [self finish];
       return;
     }
