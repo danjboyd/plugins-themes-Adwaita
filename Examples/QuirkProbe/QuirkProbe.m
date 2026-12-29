@@ -9850,28 +9850,81 @@ QuirkProbeDeepMenu (NSString *title, NSArray *rows, NSMenu *last, id target)
   [window orderOut: nil];
 }
 
+/* Where a point of a view's bounds falls in a bitmap cached from `cached`
+   (in the view's coordinates): both axes go through the cached rect and
+   the bitmap's own size, so at a scale factor (a bitmap in device pixels)
+   a point lands on its pixel, and the y axis is read from the top as
+   -getPixel:atX:y: counts it, whatever the view's orientation. Fractions
+   round down to the pixel containing the point; out of range clamps. */
+static void
+QuirkProbeViewPointToPixel (NSView *view, NSBitmapImageRep *rep, NSRect cached,
+                            NSPoint point, NSInteger *px, NSInteger *py)
+{
+  CGFloat sx = (NSWidth (cached) > 0.0) ? [rep pixelsWide] / NSWidth (cached) : 1.0;
+  CGFloat sy = (NSHeight (cached) > 0.0) ? [rep pixelsHigh] / NSHeight (cached) : 1.0;
+  CGFloat fromTop = [view isFlipped] ? (point.y - NSMinY (cached)) : (NSMaxY (cached) - point.y);
+  NSInteger x = (NSInteger)floor ((point.x - NSMinX (cached)) * sx);
+  NSInteger y = (NSInteger)floor (fromTop * sy);
+
+  *px = MAX (0, MIN (x, [rep pixelsWide] - 1));
+  *py = MAX (0, MIN (y, [rep pixelsHigh] - 1));
+}
+
+/* Diagnostics of the last QuirkProbePopUpRowState call: the old reading
+   (view points used as pixels) and the converted one, side by side. */
+static NSString *QuirkProbePopUpRowSampleNote = nil;
+
 /* Overnight #653 (F-M1): arrows in an open pop-up skip what can't be
    chosen (a disabled item, a separator), as GTK does, so the keyboard's
-   row is never one drawn as nothing. */
+   row is never one drawn as nothing. Whether `index`'s row is drawn
+   differently from `reference`'s, 6pt in from the left at mid height. */
 static NSString *
 QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger reference)
 {
   NSBitmapImageRep *rep;
-  NSRect row, ref;
-  NSUInteger here[3], there[3];
-  NSInteger y, yRef;
+  NSRect bounds, row, ref;
+  NSUInteger here[3], there[3], oldHere[3], oldThere[3];
+  NSInteger y, yRef, hx, hy, rx, ry;
+  NSString *state, *oldState;
 
   if (index < 0 || index >= [[menuView menu] numberOfItems])
-    return @"none";
+    {
+      ASSIGN (QuirkProbePopUpRowSampleNote, @"no row");
+      return @"none";
+    }
   [menuView display];
   rep = QuirkProbeRender (menuView);
+  bounds = [menuView bounds];
   row = [menuView rectOfItemAtIndex: index];
   ref = [menuView rectOfItemAtIndex: reference];
-  y = [menuView isFlipped] ? (NSInteger)NSMidY (row) : (NSInteger)(NSHeight ([menuView bounds]) - NSMidY (row));
-  yRef = [menuView isFlipped] ? (NSInteger)NSMidY (ref) : (NSInteger)(NSHeight ([menuView bounds]) - NSMidY (ref));
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (row) + 6, y, here);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (ref) + 6, yRef, there);
-  return (here[0] != there[0] || here[1] != there[1] || here[2] != there[2]) ? @"filled" : @"plain";
+
+  /* The old reading, kept for comparison: view points used as pixels. */
+  y = [menuView isFlipped] ? (NSInteger)NSMidY (row) : (NSInteger)(NSHeight (bounds) - NSMidY (row));
+  yRef = [menuView isFlipped] ? (NSInteger)NSMidY (ref) : (NSInteger)(NSHeight (bounds) - NSMidY (ref));
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (row) + 6, y, oldHere);
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (ref) + 6, yRef, oldThere);
+  oldState = (oldHere[0] != oldThere[0] || oldHere[1] != oldThere[1] || oldHere[2] != oldThere[2])
+    ? @"filled" : @"plain";
+
+  /* The same points of the view, mapped into the bitmap. */
+  QuirkProbeViewPointToPixel (menuView, rep, bounds, NSMakePoint (NSMinX (row) + 6.0, NSMidY (row)), &hx, &hy);
+  QuirkProbeViewPointToPixel (menuView, rep, bounds, NSMakePoint (NSMinX (ref) + 6.0, NSMidY (ref)), &rx, &ry);
+  QuirkProbePixelAt (rep, hx, hy, here);
+  QuirkProbePixelAt (rep, rx, ry, there);
+  state = (here[0] != there[0] || here[1] != there[1] || here[2] != there[2]) ? @"filled" : @"plain";
+
+  ASSIGN (QuirkProbePopUpRowSampleNote,
+          ([NSString stringWithFormat:
+             @"[bitmap %ldx%ld for %gx%g; old (%ld,%ld)#%02lx%02lx%02lx vs (%ld,%ld)#%02lx%02lx%02lx %@; "
+             @"mapped (%ld,%ld)#%02lx%02lx%02lx vs (%ld,%ld)#%02lx%02lx%02lx %@]",
+             (long)[rep pixelsWide], (long)[rep pixelsHigh], NSWidth (bounds), NSHeight (bounds),
+             (long)(NSInteger)NSMinX (row) + 6, (long)y, (unsigned long)oldHere[0], (unsigned long)oldHere[1], (unsigned long)oldHere[2],
+             (long)(NSInteger)NSMinX (ref) + 6, (long)yRef, (unsigned long)oldThere[0], (unsigned long)oldThere[1], (unsigned long)oldThere[2],
+             oldState,
+             (long)hx, (long)hy, (unsigned long)here[0], (unsigned long)here[1], (unsigned long)here[2],
+             (long)rx, (long)ry, (unsigned long)there[0], (unsigned long)there[1], (unsigned long)there[2],
+             state]));
+  return state;
 }
 
 - (void) checkPopUpKeys
@@ -9885,6 +9938,8 @@ QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger refere
   NSArray *keys;
   NSEnumerator *e;
   NSString *key;
+  NSMutableArray *samples = [NSMutableArray array];
+  NSString *lit, *unlitRow, *noneLit;
   BOOL invisible = NO, unusable = NO;
   NSInteger index;
 
@@ -9906,12 +9961,34 @@ QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger refere
   if ([[menuView window] isVisible] == NO)
     {
       [self skip: @"popup-keys-skip-unusable" detail: @"Space didn't open the pop-up"];
+      [self skip: @"popup-keys-highlight-controls" detail: @"Space didn't open the pop-up"];
       [window orderOut: nil];
       return;
     }
+  /* Controls for the row reading, so a sampler that always reads
+     "filled" (or never does) can't pass: with no row highlighted, Alpha
+     reads like Delta; with Alpha highlighted, Alpha reads filled and
+     Bravo (disabled, not highlighted) reads like Delta. */
+  [menuView setHighlightedItemIndex: -1];
+  noneLit = QuirkProbePopUpRowState (menuView, 0, 3);
+  [samples addObject: [NSString stringWithFormat: @"none lit: Alpha %@ %@", noneLit, QuirkProbePopUpRowSampleNote]];
+  [menuView setHighlightedItemIndex: 0];
+  unlitRow = QuirkProbePopUpRowState (menuView, 1, 3);
+  [samples addObject: [NSString stringWithFormat: @"Alpha lit: Bravo %@ %@", unlitRow, QuirkProbePopUpRowSampleNote]];
   /* Anchored on Alpha, whatever an earlier open left (F-M4). */
   [menuView setHighlightedItemIndex: 0];
-  [steps addObject: [NSString stringWithFormat: @"open 0 %@", QuirkProbePopUpRowState (menuView, 0, 3)]];
+  lit = QuirkProbePopUpRowState (menuView, 0, 3);
+  [samples addObject: [NSString stringWithFormat: @"Alpha lit: Alpha %@ %@", lit, QuirkProbePopUpRowSampleNote]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"none lit: Alpha %@ (want plain); Alpha lit: Bravo %@ (want plain), Alpha %@ (want filled); %@",
+      noneLit, unlitRow, lit, [samples componentsJoinedByString: @"; "]];
+
+    if ([noneLit isEqualToString: @"plain"] && [unlitRow isEqualToString: @"plain"] && [lit isEqualToString: @"filled"])
+      [self pass: @"popup-keys-highlight-controls" detail: detail];
+    else
+      [self fail: @"popup-keys-highlight-controls" detail: detail];
+  }
+  [steps addObject: [NSString stringWithFormat: @"open 0 %@", lit]];
   keys = [NSArray arrayWithObjects: down, down, down, up, nil];
   e = [keys objectEnumerator];
   while ((key = [e nextObject]) != nil)
@@ -9925,6 +10002,8 @@ QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger refere
       index = [menuView highlightedItemIndex];
       item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
       state = QuirkProbePopUpRowState (menuView, index, index == 0 ? 3 : 0);
+      [samples addObject: [NSString stringWithFormat: @"%@ %ld %@ %@", key == down ? @"Down" : @"Up", (long)index, state,
+                                                     QuirkProbePopUpRowSampleNote]];
       if (item == nil || [item isSeparatorItem] || [item isEnabled] == NO)
         unusable = YES;
       if ([state isEqualToString: @"filled"] == NO)
@@ -9935,8 +10014,9 @@ QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger refere
                                windowNumber: [window windowNumber] context: nil characters: @"\e"
                 charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
   {
-    NSString *detail = [NSString stringWithFormat: @"items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want Down 3, 3, 3, Up 0, each filled); closed by Escape: %@",
-      [steps componentsJoinedByString: @"; "], [[menuView window] isVisible] ? @"no" : @"yes"];
+    NSString *detail = [NSString stringWithFormat: @"items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want Down 3, 3, 3, Up 0, each filled); closed by Escape: %@; samples: %@",
+      [steps componentsJoinedByString: @"; "], [[menuView window] isVisible] ? @"no" : @"yes",
+      [samples componentsJoinedByString: @"; "]];
 
     if (unusable || invisible || [[menuView window] isVisible])
       [self fail: @"popup-keys-skip-unusable" detail: detail];
