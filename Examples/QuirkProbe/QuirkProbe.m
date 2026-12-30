@@ -8429,27 +8429,36 @@ QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
   NSRect row;
   NSUInteger bg[3], px[3], accent = 0, dark = 0, magenta = 0;
   NSInteger x, y, bgSum;
+  CGFloat stateColumn = 26, inset = 2, edge = 6;
 
   if (index < 0)
     return;
   /* The window's frame, so the menu's background is under the row. */
   {
     NSView *frameView = [[[menuView window] contentView] superview];
+    CGFloat scale;
 
     rep = QuirkProbeRender (frameView);
     row = [frameView convertRect: [menuView rectOfItemAtIndex: index] fromView: menuView];
     /* In the image's pixels: y from the top. */
     if ([frameView isFlipped] == NO)
       row.origin.y = NSHeight ([frameView bounds]) - NSMaxY (row);
+    /* The cached image is in device pixels: at a scale factor, the row's
+       points cover pixelsWide / width as many pixels. */
+    scale = (NSWidth ([frameView bounds]) > 0.0) ? [rep pixelsWide] / NSWidth ([frameView bounds]) : 1.0;
+    row = NSMakeRect (NSMinX (row) * scale, NSMinY (row) * scale, NSWidth (row) * scale, NSHeight (row) * scale);
+    stateColumn = 26 * scale;
+    inset = 2 * scale;
+    edge = 6 * scale;
   }
-  QuirkProbePixelAt (rep, (NSInteger)NSMaxX (row) - 6, (NSInteger)NSMidY (row), bg);
+  QuirkProbePixelAt (rep, (NSInteger)(NSMaxX (row) - edge), (NSInteger)NSMidY (row), bg);
   bgSum = bg[0] + bg[1] + bg[2];
   /* The state column: the row's first 26 pt (a submenu's label
      starts at 28). Darker than the row and
      neutral is libs-gui's black image; the accent's anti-aliased edges on a
      light row aren't. */
-  for (y = (NSInteger)NSMinY (row) + 2; y < (NSInteger)NSMaxY (row) - 2; y++)
-    for (x = (NSInteger)NSMinX (row); x < (NSInteger)NSMinX (row) + 26; x++)
+  for (y = (NSInteger)(NSMinY (row) + inset); y < (NSInteger)(NSMaxY (row) - inset); y++)
+    for (x = (NSInteger)NSMinX (row); x < (NSInteger)(NSMinX (row) + stateColumn); x++)
       {
         NSInteger r, g, b;
 
