@@ -245,10 +245,14 @@ GnomeThemeTabShapeRect(NSRect tabRect)
     {
       CGFloat alpha = (state & GSWindowTabClosePressed) ? GnomeThemeTabPressedAlpha
                                                         : GnomeThemeTabHoverAlpha;
-      /* Over the tab's own fill: the flat button's alpha on top of it. */
-      NSColor *base = GnomeThemeTabFill (self, (state & GSWindowTabDragged)
-                                               ? GnomeThemeTabDraggedAlpha
-                                               : GnomeThemeTabSelectedAlpha);
+      /* Over the tab's own fill (as -drawWindowTab: picks it): the flat
+         button's alpha on top of it. A hovered tab that isn't selected
+         has the hover fill under its button, not the selected one. */
+      CGFloat under = (state & GSWindowTabDragged) ? GnomeThemeTabDraggedAlpha
+        : (state & GSWindowTabSelected) ? GnomeThemeTabSelectedAlpha
+        : (state & GSWindowTabPressed) ? GnomeThemeTabPressedAlpha
+        : GnomeThemeTabHoverAlpha;
+      NSColor *base = GnomeThemeTabFill (self, under);
       NSColor *foreground = GnomeThemeColor (self, @"GnomeThemeForegroundColor", [NSColor controlTextColor]);
 
       [[base blendedColorWithFraction: alpha
