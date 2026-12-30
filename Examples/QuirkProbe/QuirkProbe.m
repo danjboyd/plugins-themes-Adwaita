@@ -10610,7 +10610,7 @@ QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
       if (byClick && QuirkProbeLongWarpMs >= 0)
         summary = [summary stringByAppendingFormat: @" (pointer warp settled in %ld ms)", (long)QuirkProbeLongWarpMs];
       if (byClick && QuirkProbeLongWarpMs == -1)
-        [self skip: name detail: [@"the pointer warp didn't land within 0.5 s, so the click can't be trusted: " stringByAppendingString: summary]];
+        [self fail: name detail: [@"unverified: the pointer warp didn't land within 0.5 s, so the click can't be trusted: " stringByAppendingString: summary]];
       else if ([summary hasPrefix: @"Space didn't"])
         [self skip: name detail: summary];
       else if (QuirkProbeLongOut == 0 && downEnd == 53 && upEnd == 51)
