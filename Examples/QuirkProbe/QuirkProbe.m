@@ -6721,6 +6721,188 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
 
 /* Moving the pointer over an image toolbar button shows the hover
    background. */
+/* -ProbeOnly toolbar-visibility: libs-gui's animated toolbar show and hide
+   (csd15 0011) under the theme. The window grows or shrinks by the toolbar's
+   height keeping its top edge; the content view takes the difference; the
+   toolbar draws the same after a hide and show (padding, separator); quick
+   repeated toggles end in the last state asked for, at the first height.
+   Window frames are in device pixels, view frames in points. */
+- (void) sampleToolbarAnimation: (NSWindow *)window into: (NSMutableArray *)frames
+{
+  NSRunLoop *loop = [NSRunLoop currentRunLoop];
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 3.0];
+  NSRect last = [window frame];
+  NSTimeInterval still = 0, waited = 0;
+
+  [frames addObject: [NSValue valueWithRect: last]];
+  while ([deadline timeIntervalSinceNow] > 0)
+    {
+      [loop runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]];
+      waited += 0.01;
+      if (NSEqualRects ([window frame], last))
+        {
+          still += 0.01;
+          if (still >= 0.15 && waited >= 0.35)
+            return;
+        }
+      else
+        {
+          still = 0;
+          last = [window frame];
+          [frames addObject: [NSValue valueWithRect: last]];
+        }
+    }
+  [frames addObject: @"unsettled"];
+}
+
+- (void) checkToolbarVisibilityAnimation
+{
+  CGFloat scale = [[NSUserDefaults standardUserDefaults] floatForKey: @"GSScaleFactor"];
+  NSWindow *window = AUTORELEASE ([[NSWindow alloc] initWithContentRect: NSMakeRect (120, 200, 480, 220)
+                                                              styleMask: NSTitledWindowMask | NSClosableWindowMask
+                                                                         | NSResizableWindowMask
+                                                                backing: NSBackingStoreBuffered
+                                                                  defer: NO]);
+  NSToolbar *toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeVisibilityToolbar"]);
+  QuirkProbeRowToolbarDelegate *delegate = AUTORELEASE ([QuirkProbeRowToolbarDelegate new]);
+  NSView *content, *toolbarView;
+  NSMutableArray *hideFrames = [NSMutableArray array], *showFrames = [NSMutableArray array];
+  NSRect start, hidden, shown, contentStart, contentHidden, contentShown;
+  NSBitmapImageRep *before, *after;
+  CGFloat toolbarHeight, topDrift = 0;
+  BOOL monotonic = YES, unsettled = NO, same;
+  NSUInteger i, differing = 0;
+  NSString *detail;
+
+  if (scale <= 0)
+    scale = 1;
+  [window setReleasedWhenClosed: NO];
+  [window setTitle: @"Probe Toolbar Visibility"];
+  [toolbar setDelegate: delegate];
+  [toolbar setDisplayMode: NSToolbarDisplayModeIconOnly];
+  [toolbar setAllowsUserCustomization: NO];
+  [window setToolbar: toolbar];
+  [window makeKeyAndOrderFront: nil];
+  QuirkProbeSettleWindow (window);
+  content = [window contentView];
+  toolbarView = [toolbar _toolbarView];
+  toolbarHeight = NSHeight ([toolbarView frame]);
+  start = [window frame];
+  contentStart = [content frame];
+  before = QuirkProbeRender (toolbarView);
+
+  /* Hide, sampling the frame through the animation. */
+  [toolbar setVisible: NO];
+  [self sampleToolbarAnimation: window into: hideFrames];
+  hidden = [window frame];
+  contentHidden = [content frame];
+  /* Show again. */
+  [toolbar setVisible: YES];
+  [self sampleToolbarAnimation: window into: showFrames];
+  shown = [window frame];
+  contentShown = [content frame];
+  toolbarView = [toolbar _toolbarView];
+
+  for (i = 0; i < [hideFrames count] + [showFrames count]; i++)
+    {
+      BOOL hiding = i < [hideFrames count];
+      id o = hiding ? [hideFrames objectAtIndex: i] : [showFrames objectAtIndex: i - [hideFrames count]];
+      NSRect f, p;
+
+      if ([o isKindOfClass: [NSValue class]] == NO)
+        {
+          unsettled = YES;
+          continue;
+        }
+      f = [o rectValue];
+      topDrift = MAX (topDrift, fabs (NSMaxY (f) - NSMaxY (start)));
+      if (i > 0 && i != [hideFrames count])
+        {
+          id q = hiding ? [hideFrames objectAtIndex: i - 1] : [showFrames objectAtIndex: i - [hideFrames count] - 1];
+
+          if ([q isKindOfClass: [NSValue class]])
+            {
+              p = [q rectValue];
+              if (hiding ? NSHeight (f) > NSHeight (p) : NSHeight (f) < NSHeight (p))
+                monotonic = NO;
+            }
+        }
+    }
+  detail = [NSString stringWithFormat: @"scale %g; toolbar %gpt; window %@ -> hidden %@ (%lu frames) -> shown %@ (%lu frames); "
+    @"top edge drift %g device px; heights %@%@",
+    scale, toolbarHeight, NSStringFromRect (start), NSStringFromRect (hidden), (unsigned long)[hideFrames count],
+    NSStringFromRect (shown), (unsigned long)[showFrames count], topDrift, monotonic ? @"monotonic" : @"not monotonic",
+    unsettled ? @"; did not settle within 3 s" : @""];
+  if (unsettled == NO && monotonic && topDrift <= 1.0
+    && fabs ((NSHeight (start) - NSHeight (hidden)) - toolbarHeight * scale) <= 1.0
+    && fabs (NSHeight (shown) - NSHeight (start)) <= 1.0 && NSWidth (shown) == NSWidth (start))
+    [self pass: @"toolbar-visibility-top-edge" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-top-edge" detail: detail];
+
+  /* The content view takes the toolbar's height and keeps its width; with
+     the toolbar back it meets the toolbar again. */
+  detail = [NSString stringWithFormat: @"content %@ -> hidden %@ -> shown %@ (toolbar %gpt, bottom at %g)",
+    NSStringFromRect (contentStart), NSStringFromRect (contentHidden), NSStringFromRect (contentShown),
+    toolbarHeight, NSMinY ([toolbarView frame])];
+  if (fabs ((NSHeight (contentHidden) - NSHeight (contentStart)) - toolbarHeight) <= 0.5
+    && fabs (NSHeight (contentShown) - NSHeight (contentStart)) <= 0.5
+    && NSWidth (contentHidden) == NSWidth (contentStart) && NSWidth (contentShown) == NSWidth (contentStart)
+    && fabs (NSMinY ([toolbarView frame]) - NSMaxY (contentShown)) <= 1.0)
+    [self pass: @"toolbar-visibility-content" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-content" detail: detail];
+
+  /* The toolbar draws the same after a hide and show: its padding,
+     background and bottom separator are back. */
+  after = QuirkProbeRender (toolbarView);
+  same = [before pixelsWide] == [after pixelsWide] && [before pixelsHigh] == [after pixelsHigh];
+  if (same)
+    {
+      NSInteger x, y;
+
+      for (y = 0; y < [before pixelsHigh]; y++)
+        for (x = 0; x < [before pixelsWide]; x++)
+          {
+            NSUInteger a[4] = {0}, b[4] = {0};
+
+            [before getPixel: a atX: x y: y];
+            [after getPixel: b atX: x y: y];
+            if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2])
+              differing++;
+          }
+    }
+  detail = [NSString stringWithFormat: @"toolbar bitmap %ldx%ld before, %ldx%ld after; %lu pixels differ",
+    (long)[before pixelsWide], (long)[before pixelsHigh], (long)[after pixelsWide], (long)[after pixelsHigh],
+    (unsigned long)differing];
+  if (same && differing == 0)
+    [self pass: @"toolbar-visibility-redraw" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-redraw" detail: detail];
+
+  /* Quick toggles, each before the last animation ends: the window ends in
+     the last state asked for (shown), at the first height, top edge kept. */
+  for (i = 0; i < 6; i++)
+    {
+      [toolbar setVisible: (i % 2 == 1)];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.04]];
+    }
+  unsettled = QuirkProbeSettleWindow (window) == NO;
+  toolbarView = [toolbar _toolbarView];
+  detail = [NSString stringWithFormat: @"6 toggles 40ms apart, last shown: visible %@, window %@ (first %@), toolbar %gpt over content to %g%@",
+    [toolbar isVisible] ? @"yes" : @"no", NSStringFromRect ([window frame]), NSStringFromRect (start),
+    NSHeight ([toolbarView frame]), NSMaxY ([content frame]), unsettled ? @"; did not settle within 3 s" : @""];
+  if (unsettled == NO && [toolbar isVisible] && [toolbarView window] == window
+    && fabs (NSHeight ([window frame]) - NSHeight (start)) <= 1.0 && fabs (NSMaxY ([window frame]) - NSMaxY (start)) <= 1.0
+    && fabs (NSHeight ([toolbarView frame]) - toolbarHeight) <= 0.5
+    && fabs (NSMinY ([toolbarView frame]) - NSMaxY ([content frame])) <= 1.0)
+    [self pass: @"toolbar-visibility-repeat" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-repeat" detail: detail];
+
+  [window orderOut: nil];
+}
+
 - (void) checkToolbarHover
 {
   NSView *frameView = [[_toolbarWindow contentView] superview];
@@ -16681,6 +16863,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"nib-metrics"])
     {
       [self checkNibMetrics];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly toolbar-visibility: the animated toolbar show and hide. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"toolbar-visibility"])
+    {
+      [self checkToolbarVisibilityAnimation];
       [self finish];
       return;
     }
