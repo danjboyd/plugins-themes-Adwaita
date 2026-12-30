@@ -16533,6 +16533,153 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     }
 }
 
+/* #845 item 5: the hovered, pressed and close-button states, set on the
+   bar as the pointer would (its ivars, by key), at any scale. The fills
+   are libadwaita's alpha(currentColor, …) over the bar: measured against
+   the bar and the selected tab (0.10), so the check needs no colour table
+   per style: hover 0.07, pressed 0.16; a close button's hover circle is
+   0.07 more over the tab's own fill. */
+static double
+QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double unit[3])
+{
+  double best = 0.0, weight = 0.0;
+  int c;
+
+  /* The channel with the largest bar-to-foreground distance decides. */
+  for (c = 0; c < 3; c++)
+    if (fabs (unit[c]) > weight)
+      {
+        weight = fabs (unit[c]);
+        best = ((double)at[c] - (double)bar[c]) / unit[c];
+      }
+  return best;
+}
+
+- (void) setTabBar: (NSView *)bar hovered: (NSInteger)hovered pressed: (NSInteger)pressed
+      closeHovered: (BOOL)closeHovered closePressed: (BOOL)closePressed
+{
+  [bar setValue: [NSNumber numberWithInteger: hovered] forKey: @"_hoveredTab"];
+  [bar setValue: [NSNumber numberWithInteger: pressed] forKey: @"_pressedTab"];
+  [bar setValue: [NSNumber numberWithBool: closeHovered] forKey: @"_closeHovered"];
+  [bar setValue: [NSNumber numberWithBool: closePressed] forKey: @"_closePressed"];
+  [bar setNeedsDisplay: YES];
+  [[bar window] display];
+}
+
+- (void) checkWindowTabStates
+{
+  typedef NSView *(*BarFunction)(NSWindow *);
+  BarFunction barFor = (BarFunction)dlsym (RTLD_DEFAULT, "GSWindowTabBarViewForWindow");
+  NSWindow *windows[3];
+  NSView *bar = nil;
+  NSBitmapImageRep *rep;
+  NSRect t0, t1, close;
+  NSUInteger barRGB[3], selected[3], at[3];
+  double unit[3], hover, pressed, closeOnSelected, closeOnHovered, closePressed;
+  CGFloat px, sh, y;
+  NSInteger i;
+  BOOL ok;
+  NSString *detail;
+
+  if (barFor == NULL || [NSWindow instancesRespondToSelector: @selector(addTabbedWindow:ordered:)] == NO)
+    {
+      [self fail: @"window-tabs-states" detail: @"the tabbing code isn't in the theme"];
+      return;
+    }
+  for (i = 0; i < 3; i++)
+    {
+      windows[i] = [self windowWithFrame: NSMakeRect (80 + 20 * i, 80, 500, 200)
+                                   title: [NSString stringWithFormat: @"Probe States %ld", (long)i + 1]];
+      [windows[i] setTabbingIdentifier: @"QuirkProbeStateTabs"];
+    }
+  [windows[0] makeKeyAndOrderFront: nil];
+  [windows[0] addTabbedWindow: windows[1] ordered: NSWindowAbove];
+  [windows[1] addTabbedWindow: windows[2] ordered: NSWindowAbove];
+  [[windows[0] tabGroup] setSelectedWindow: windows[0]];
+  bar = barFor (windows[0]);
+  NS_DURING
+    {
+      [self setTabBar: bar hovered: -1 pressed: -1 closeHovered: NO closePressed: NO];
+    }
+  NS_HANDLER
+    {
+      bar = nil;
+    }
+  NS_ENDHANDLER
+  if (bar == nil)
+    {
+      [self fail: @"window-tabs-states" detail: @"no bar, or its hover state can't be set"];
+      for (i = 0; i < 3; i++)
+        [windows[i] orderOut: nil];
+      return;
+    }
+
+  /* Reference: the bar and the selected tab, nothing hovered. */
+  rep = QuirkProbeRender (bar);
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  sh = NSHeight ([bar bounds]);
+  t0 = [bar rectForTabAtIndex: 0];
+  t1 = [bar rectForTabAtIndex: 1];
+  y = sh / 2.0 * px;
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX ([bar rectForTabAtIndex: 2]) + 2) * px), (NSInteger)y, barRGB);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), (NSInteger)y, selected);
+  for (i = 0; i < 3; i++)
+    unit[i] = ((double)selected[i] - (double)barRGB[i]) / 0.10;   /* foreground - bar */
+
+  /* Tab 2 hovered, then pressed: its inside, clear of the title. */
+  [self setTabBar: bar hovered: 1 pressed: -1 closeHovered: NO closePressed: NO];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), (NSInteger)y, at);
+  hover = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 1 pressed: 1 closeHovered: NO closePressed: NO];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), (NSInteger)y, at);
+  pressed = QuirkProbeTabStep (at, barRGB, unit);
+
+  /* The close button's hover circle: below its centre, off the cross's
+     arms (4 pt), inside the 12 pt radius. On the selected tab, on a
+     hovered one, and pressed on the selected one. */
+  [self setTabBar: bar hovered: 0 pressed: -1 closeHovered: YES closePressed: NO];
+  close = [bar closeButtonRectForTabAtIndex: 0];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+  closeOnSelected = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 0 pressed: 0 closeHovered: YES closePressed: YES];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+  closePressed = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 1 pressed: -1 closeHovered: YES closePressed: NO];
+  close = [bar closeButtonRectForTabAtIndex: 1];
+  rep = QuirkProbeRender (bar);
+  if (NSIsEmptyRect (close))
+    closeOnHovered = -1.0;
+  else
+    {
+      QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+      closeOnHovered = QuirkProbeTabStep (at, barRGB, unit);
+    }
+  [self setTabBar: bar hovered: -1 pressed: -1 closeHovered: NO closePressed: NO];
+  [self saveWindow: windows[0] named: @"window-tabs-states"];
+  for (i = 0; i < 3; i++)
+    [windows[i] orderOut: nil];
+
+  /* Wanted, as fractions of the way from the bar to the foreground:
+     hover 0.07, pressed 0.16, close hover on the selected tab
+     0.10 + 0.07 × 0.90 = 0.163, pressed 0.10 + 0.16 × 0.90 = 0.244, on a
+     hovered tab 0.07 + 0.07 × 0.93 = 0.135. ±0.015 (about 3 levels). */
+  ok = fabs (hover - 0.07) <= 0.015 && fabs (pressed - 0.16) <= 0.015
+    && fabs (closeOnSelected - 0.163) <= 0.015 && fabs (closePressed - 0.244) <= 0.015
+    && fabs (closeOnHovered - 0.135) <= 0.015;
+  detail = [NSString stringWithFormat: @"bar %@, selected %@; steps from the bar to the foreground: hover %.3f (want 0.070), "
+    @"pressed %.3f (want 0.160), close hover on the selected tab %.3f (want 0.163), close pressed %.3f (want 0.244), "
+    @"close hover on a hovered tab %.3f (want 0.135); %g px/pt",
+    QuirkProbeHex (barRGB), QuirkProbeHex (selected), hover, pressed, closeOnSelected, closePressed, closeOnHovered, px];
+  if (ok)
+    [self pass: @"window-tabs-states" detail: detail];
+  else
+    [self fail: @"window-tabs-states" detail: detail];
+}
+
 - (void) checkWindowTabsDragAndFade
 {
   typedef NSView *(*BarFunction)(NSWindow *);
@@ -16887,6 +17034,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkWindowTabs];
       [self checkWindowTabsDragAndFade];
       [self checkWindowTabTitleWidth];
+      [self checkWindowTabStates];
       [self finish];
       return;
     }
