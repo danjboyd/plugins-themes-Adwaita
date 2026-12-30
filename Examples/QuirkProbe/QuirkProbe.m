@@ -16296,6 +16296,15 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
   RELEASE (toolTip);
 }
 
+/* A view rect in points, from the bottom-left (the tab bar isn't
+   flipped), as a pixel rect from the top-left of a bitmap at `px` pixels a
+   point of a view `height` points high. */
+static NSRect
+QuirkProbeScaledRect (NSRect r, CGFloat px, CGFloat height)
+{
+  return NSMakeRect (NSMinX (r) * px, (height - NSMaxY (r)) * px, NSWidth (r) * px, NSHeight (r) * px);
+}
+
 /* Whether `area` has a pixel at least `contrast` from
    `base` (the sum of the channels' differences). */
 static BOOL
@@ -16342,6 +16351,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   NSUInteger background[3], fill[3], edge[3], separator[3];
   unsigned int wantBar, wantFill, wantSeparator;
   NSInteger y, separatorX;
+  CGFloat px;
   BOOL heightOK, colourOK, outlineOK, separatorOK, closeOK, closeShown, closeHidden;
   NSString *style;
   int i;
@@ -16378,7 +16388,10 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   t2 = [bar rectForTabAtIndex: 2];
   close0 = [bar closeButtonRectForTabAtIndex: 0];
   close1 = [bar closeButtonRectForTabAtIndex: 1];
-  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0);
+  /* The bitmap is in device pixels at a scale factor; tab rects are in
+     points. */
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0 * px);
 
   /* Height and layout. */
   heightOK = fabs (NSHeight ([bar frame]) - 40.0) < 0.01
@@ -16387,10 +16400,10 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   /* Colours: the bar's background between the last tab and "+" is the
      gap; the selected tab's inside a little in from its left edge; its
      edge pixel; the separator between tabs 2 and 3. */
-  QuirkProbePixelAt (rep, (NSInteger)NSMaxX (t2) + 2, y, background);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0) + 12, y, fill);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0), y, edge);
-  separatorX = (NSInteger)floor (NSMinX (t2) - 2.5);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX (t2) + 2) * px), y, background);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), y, fill);
+  QuirkProbePixelAt (rep, (NSInteger)ceil (NSMinX (t0) * px), y, edge);
+  separatorX = (NSInteger)floor ((NSMinX (t2) - 2.5) * px);
   QuirkProbePixelAt (rep, separatorX, y, separator);
   if (dark)
     {
@@ -16414,9 +16427,9 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   /* The close button: the selected tab's has its X; the unselected tab's
      rect is empty and nothing is drawn where the button would be. */
   closeShown = NSIsEmptyRect (close0) == NO
-    && QuirkProbeInkIn (rep, NSInsetRect (close0, 6, 6), fill, 150);
+    && QuirkProbeInkIn (rep, QuirkProbeScaledRect (NSInsetRect (close0, 6, 6), px, NSHeight ([bar bounds])), fill, 150);
   closeHidden = NSIsEmptyRect (close1)
-    && QuirkProbeInkIn (rep, NSMakeRect (NSMaxX (t1) - 22, y - 6, 12, 12), background, 150) == NO;
+    && QuirkProbeInkIn (rep, NSMakeRect ((NSMaxX (t1) - 22) * px, y - 6 * px, 12 * px, 12 * px), background, 150) == NO;
   closeOK = closeShown && closeHidden;
   for (i = 0; i < 3; i++)
     {
@@ -16531,7 +16544,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   NSRect t0, t1, close1;
   NSUInteger barRGB[3], selected[3], dragged[3];
   NSInteger y, i;
-  CGFloat slotX;
+  CGFloat slotX, px;
   double selectedStep, draggedStep;
   BOOL dragOK, closeOK;
   NSImage *canvas;
@@ -16588,10 +16601,11 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   t0 = [bar rectForTabAtIndex: 0];
   t1 = [bar rectForTabAtIndex: 1];
   close1 = [bar closeButtonRectForTabAtIndex: 1];
-  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0);
-  QuirkProbePixelAt (rep, (NSInteger)NSMaxX ([bar rectForTabAtIndex: 2]) + 2, y, barRGB);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0) + 12, y, selected);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t1) + 12, y, dragged);
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0 * px);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX ([bar rectForTabAtIndex: 2]) + 2) * px), y, barRGB);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), y, selected);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), y, dragged);
   [self saveWindow: windows[0] named: @"window-tabs-drag"];
   [bar setValue: [NSNumber numberWithBool: NO] forKey: @"_dragging"];
   for (i = 0; i < 3; i++)
@@ -16602,7 +16616,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   draggedStep = (double)((long)dragged[0] - (long)barRGB[0]);
   dragOK = fabs (selectedStep) >= 8 && fabs (draggedStep - 1.9 * selectedStep) <= 4.0;
   closeOK = NSIsEmptyRect (close1) == NO
-    && QuirkProbeInkIn (rep, NSInsetRect (close1, 6, 6), dragged, 150);
+    && QuirkProbeInkIn (rep, QuirkProbeScaledRect (NSInsetRect (close1, 6, 6), px, NSHeight ([bar bounds])), dragged, 150);
   detail = [NSString stringWithFormat: @"bar %@, selected %@, dragged %@ (red %+.0f against the selected's %+.0f; want 1.9 times); "
     @"dragged tab's close button %@",
     QuirkProbeHex (barRGB), QuirkProbeHex (selected), QuirkProbeHex (dragged), draggedStep, selectedStep,
@@ -16863,6 +16877,16 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"nib-metrics"])
     {
       [self checkNibMetrics];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly window-tabs: the window tab bar's checks alone, for runs
+     at a scale factor and in each style. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"window-tabs"])
+    {
+      [self checkWindowTabs];
+      [self checkWindowTabsDragAndFade];
+      [self checkWindowTabTitleWidth];
       [self finish];
       return;
     }
