@@ -7728,6 +7728,31 @@ static NSString *QuirkProbeOverflowShown = nil;
 static NSMutableArray *QuirkProbePrimaryTitles = nil;
 /* Set when the Escape check had to close the menu with a click. */
 static BOOL QuirkProbeEscapeNeededClick = NO;
+
+/* Item 7 (#845): the pointer warp is asynchronous (an X WarpPointer), and
+   libs-gui's tracking reads the pointer with
+   mouseLocationOutsideOfEventStream. A click sent before the warp lands
+   reads the old position, and tracking can end before the first tick.
+   Wait until the server reports the pointer at the target, up to 0.5 s.
+   Returns the milliseconds it took, or -1 if it never got there. */
+static NSInteger
+QuirkProbeWarpSettled (NSPoint screenPoint)
+{
+  NSDate *start = [NSDate date];
+
+  while ([start timeIntervalSinceNow] > -0.5)
+    {
+      NSPoint now = [NSEvent mouseLocation];
+
+      if (fabs (now.x - screenPoint.x) <= 1 && fabs (now.y - screenPoint.y) <= 1)
+        return (NSInteger)(-[start timeIntervalSinceNow] * 1000);
+      [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+                               beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]];
+    }
+  return -1;
+}
+
+static NSInteger QuirkProbeLongWarpMs = -2;   /* -2: no warp in this walk */
 /* Set when the Escape check's timer pressed Escape before the check's click
    returned. It isn't when something else had already closed the menu: the
    check then proves nothing about Escape. */
@@ -10299,6 +10324,7 @@ QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
          its autoscroll edge, which ends tracking at the release. */
       [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: [click locationInWindow]]
                                   onScreen: [[window screen] screenNumber]];
+      QuirkProbeLongWarpMs = QuirkProbeWarpSettled ([window convertBaseToScreen: [click locationInWindow]]);
       [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: [click locationInWindow] modifierFlags: 0
                                           timestamp: 0 windowNumber: [window windowNumber] context: nil
                                         eventNumber: 0 clickCount: 1 pressure: 0]
@@ -10389,9 +10415,14 @@ QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
       NSString *summary;
 
       QuirkProbeLongKeys = 2;   /* Down 2, Up 2: 50 → 52 (51, 52) → 50 */
+      QuirkProbeLongWarpMs = -2;
       summary = [self popUpLongWalkByClick: byClick selected: 51 downEnd: &downEnd upEnd: &upEnd landedBad: &bad];
       QuirkProbeLongKeys = saved;
-      if ([summary hasPrefix: @"Space didn't"])
+      if (byClick && QuirkProbeLongWarpMs >= 0)
+        summary = [summary stringByAppendingFormat: @" (pointer warp settled in %ld ms)", (long)QuirkProbeLongWarpMs];
+      if (byClick && QuirkProbeLongWarpMs == -1)
+        [self skip: name detail: [@"the pointer warp didn't land within 0.5 s, so the click can't be trusted: " stringByAppendingString: summary]];
+      else if ([summary hasPrefix: @"Space didn't"])
         [self skip: name detail: summary];
       else if (QuirkProbeLongOut == 0 && downEnd == 53 && upEnd == 51)
         [self pass: name detail: [NSString stringWithFormat: @"row 51 (Item 50) selected; want Down 2 to 53, Up 2 to 51, all in view: %@", summary]];
