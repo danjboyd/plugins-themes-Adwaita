@@ -28,6 +28,9 @@
 #include <dlfcn.h>
 #include <math.h>
 
+/* Defined with the pop-up checks; the menu bar checks before them use it too. */
+static NSInteger QuirkProbeWarpSettled (NSPoint screenPoint);
+
 /* Apple's tabbing API and the tab bar, from the tabbing code the theme
    builds in (#63); this libs-gui doesn't declare them. */
 @interface NSWindow (QuirkProbeTabbing)
@@ -7487,6 +7490,7 @@ static NSString *QuirkProbeOverflowShown = nil;
       ASSIGN (QuirkProbeOverflowShown, @"");
       [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
                                   onScreen: [[window screen] screenNumber]];
+      QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
       [self after: 0.3 perform: @selector(inspectOverflowMenu:) mode: NSEventTrackingRunLoopMode];
       [NSApp postEvent: up atStart: NO];
       [menuView mouseDown: down];
@@ -7904,6 +7908,7 @@ QuirkProbeVisibleMenus (void)
       ASSIGN (QuirkProbeMenuBarOpen, @"");
       [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                                   onScreen: [[_controlsWindow screen] screenNumber]];
+      QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
       [self after: 0.3 perform: @selector(inspectPopUpMenu:) mode: NSEventTrackingRunLoopMode];
       [NSApp postEvent: up atStart: NO];
       [_popUpButton mouseDown: down];
@@ -8026,6 +8031,7 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
 
   [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                               onScreen: [[_controlsWindow screen] screenNumber]];
+  QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
   [bar mouseDown: down];
 }
 
@@ -8042,6 +8048,7 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
 
   [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                               onScreen: [[_controlsWindow screen] screenNumber]];
+  QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
   [NSApp postEvent: up atStart: NO];
   [bar mouseDown: down];
 }
@@ -10712,6 +10719,7 @@ QuirkProbePrimaryLongKey (unichar c, unsigned short code)
                                       windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1];
 
       [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point] onScreen: [[window screen] screenNumber]];
+      QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
       [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
                                        windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
                atStart: NO];
@@ -10897,6 +10905,7 @@ static CGFloat QuirkProbeBarLongTitleBottom = 0;   /* screen y of the title's bo
   QuirkProbeBarLongTitleBottom = [window convertBaseToScreen: NSMakePoint (NSMinX (title), NSMinY (title))].y;
   [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
                               onScreen: [[window screen] screenNumber]];
+  QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
   [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
                                    windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
            atStart: NO];
