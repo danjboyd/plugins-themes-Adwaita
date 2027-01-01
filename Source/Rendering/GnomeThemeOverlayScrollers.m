@@ -285,7 +285,12 @@ GnomeThemeDrawOverlayScroller(NSScroller *scroller, GnomeThemeOverlayState *stat
     }
   else
     {
-      CGFloat x = NSMaxX (bounds) - edge - thickness;
+      /* By the outer edge, on whichever side the strip is: a strip in the
+         left half of its scroll view (a right-to-left layout's, by its
+         geometry and not the text direction) mirrors the right one. */
+      NSView *scrollView = [scroller superview];
+      BOOL left = scrollView != nil && NSMidX ([scroller frame]) < NSMidX ([scrollView bounds]);
+      CGFloat x = left ? NSMinX (bounds) + edge : NSMaxX (bounds) - edge - thickness;
 
       slider = NSMakeRect (x, NSMinY (knob) + inset, thickness, MAX (0.0, NSHeight (knob) - 2.0 * inset));
       trough = NSMakeRect (x, NSMinY (slot) + inset, thickness, MAX (0.0, NSHeight (slot) - 2.0 * inset));
@@ -317,6 +322,28 @@ GnomeThemeUpdateOverlayTracking(NSScrollView *scrollView, GnomeThemeOverlayState
                                               userData: (void *)scrollers[i]
                                           assumeInside: NO];
         }
+    }
+}
+
+/* A scroller moved or resized outside the theme's -tile (Trellis mirrors
+   a right-to-left scroll view's strip after it): its tracking rect, set
+   at the end of -tile, would stay where the strip was. The theme's own
+   layout updates it once, when it's done. */
+static void
+GnomeThemeOverlayScrollerMoved(NSScroller *scroller, NSRect old)
+{
+  NSView *superview = [scroller superview];
+  GnomeThemeOverlayState *state;
+
+  if (NSEqualRects (old, [scroller frame]) || GnomeThemeUsesOverlayScrollers () == NO
+    || [superview isKindOfClass: [NSScrollView class]] == NO)
+    {
+      return;
+    }
+  state = GnomeThemeOverlayStateFor ((NSScrollView *)superview, NO);
+  if (state != nil && state->tiling == NO && state->adjusting == NO)
+    {
+      GnomeThemeUpdateOverlayTracking ((NSScrollView *)superview, state);
     }
 }
 
@@ -775,11 +802,13 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
   SetFrameIMP originalIMP = (SetFrameIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
   NSScroller *scroller = (NSScroller *)self;
   NSScrollerPart part = [scroller hitPart];
+  NSRect old = [scroller frame];
 
   if (originalIMP != NULL)
     {
       originalIMP (self, _cmd, frame);
     }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
   if (part == NSScrollerKnob && GnomeThemeScrollerIsDragged (scroller))
     {
       [scroller gnomeThemeSetHitPart: part];
@@ -792,15 +821,33 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
   SetFrameSizeIMP originalIMP = (SetFrameSizeIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
   NSScroller *scroller = (NSScroller *)self;
   NSScrollerPart part = [scroller hitPart];
+  NSRect old = [scroller frame];
 
   if (originalIMP != NULL)
     {
       originalIMP (self, _cmd, size);
     }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
   if (part == NSScrollerKnob && GnomeThemeScrollerIsDragged (scroller))
     {
       [scroller gnomeThemeSetHitPart: part];
     }
+}
+
+/* Moved without a resize (a right-to-left layout may only move it):
+   its tracking rect goes with it. */
+- (void) _overrideNSScrollerMethod_setFrameOrigin: (NSPoint)origin
+{
+  typedef void (*SetFrameOriginIMP)(id, SEL, NSPoint);
+  SetFrameOriginIMP originalIMP = (SetFrameOriginIMP)GnomeThemeOriginalMethod (_cmd, self, [NSScroller class]);
+  NSScroller *scroller = (NSScroller *)self;
+  NSRect old = [scroller frame];
+
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, origin);
+    }
+  GnomeThemeOverlayScrollerMoved (scroller, old);
 }
 
 /* Over the content: see-through. */
@@ -843,7 +890,20 @@ GnomeThemeOverlayLayout(NSScrollView *scrollView, GnomeThemeOverlayState *state,
         {
           NSRect strip = [view convertRect: [vertical bounds] fromView: vertical];
 
-          rect.size.width = MAX (0.0, MIN (NSMaxX (rect), NSMinX (strip)) - NSMinX (rect));
+          /* Off the side the strip is on: a strip in the left half of the
+             scroll view (a right-to-left layout's) takes the left of the
+             rect, not all of it. */
+          if (NSMidX ([vertical frame]) < NSMidX ([scrollView bounds]))
+            {
+              CGFloat right = NSMaxX (rect);
+
+              rect.origin.x = MAX (NSMinX (rect), NSMaxX (strip));
+              rect.size.width = MAX (0.0, right - NSMinX (rect));
+            }
+          else
+            {
+              rect.size.width = MAX (0.0, MIN (NSMaxX (rect), NSMinX (strip)) - NSMinX (rect));
+            }
         }
       if (horizontal != nil && [horizontal isHidden] == NO && [horizontal superview] == scrollView
         && [view window] != nil && [horizontal window] == [view window])

@@ -28,6 +28,9 @@
 #include <dlfcn.h>
 #include <math.h>
 
+/* Defined with the pop-up checks; the menu bar checks before them use it too. */
+static NSInteger QuirkProbeWarpSettled (NSPoint screenPoint);
+
 /* Apple's tabbing API and the tab bar, from the tabbing code the theme
    builds in (#63); this libs-gui doesn't declare them. */
 @interface NSWindow (QuirkProbeTabbing)
@@ -127,6 +130,75 @@ QuirkProbeUsesPrimaryMenu(void)
 }
 @end
 
+/* A vertical scroller on the left by geometry alone, as Trellis's
+   right-to-left scroll views lay it out: after the theme's -tile, the
+   strip goes to the left edge inside the border and the clip view to the
+   rest. Text direction plays no part. */
+@interface QuirkProbeLeftStripScrollView : NSScrollView
+{
+@public
+  BOOL keepRight;          /* YES: libs-gui's right strip, events still counted */
+  BOOL byOrigin;           /* mirror with -setFrameOrigin: rather than -setFrame: */
+  NSUInteger entered;      /* mouseEntered: for the vertical scroller's rect */
+  NSUInteger exited;
+}
+@end
+
+@implementation QuirkProbeLeftStripScrollView
+- (void) mouseEntered: (NSEvent *)event
+{
+  if ([event userData] == (void *)[self verticalScroller])
+    entered++;
+  [super mouseEntered: event];
+}
+
+- (void) mouseExited: (NSEvent *)event
+{
+  if ([event userData] == (void *)[self verticalScroller])
+    exited++;
+  [super mouseExited: event];
+}
+
+- (void) tile
+{
+  NSScroller *scroller;
+  NSRect strip, clip;
+
+  [super tile];
+  if (keepRight)
+    return;
+  scroller = [self verticalScroller];
+  if ([self hasVerticalScroller] == NO || scroller == nil || [scroller superview] != self)
+    {
+      return;
+    }
+  strip = [scroller frame];
+  clip = [[self contentView] frame];
+  if (NSMidX (strip) < NSMidX ([self bounds]))
+    {
+      return;
+    }
+  /* Mirror the strip and the clip view inside the same span. */
+  {
+    CGFloat left = MIN (NSMinX (clip), NSMinX (strip));
+    CGFloat right = MAX (NSMaxX (clip), NSMaxX (strip));
+
+    strip.origin.x = left + (right - NSMaxX (strip));
+    clip.origin.x = left + (right - NSMaxX (clip));
+  }
+  if (byOrigin)
+    {
+      [scroller setFrameOrigin: strip.origin];
+      [[self contentView] setFrameOrigin: clip.origin];
+    }
+  else
+    {
+      [scroller setFrame: strip];
+      [[self contentView] setFrame: clip];
+    }
+}
+@end
+
 /* Ink extent of the pixels a test accepts, in pixels. */
 typedef struct
 {
@@ -141,19 +213,64 @@ typedef struct
 
 typedef BOOL (*QuirkProbePixelTest)(NSUInteger red, NSUInteger green, NSUInteger blue);
 
-/* Dark text on a light control: well below the Adwaita borders and fills,
-   and below the accent blue, which only focus rings use here. */
+/* Whether the run's palette is dark (GNOME's dark style): the window
+   background's red + green + blue below half. Read once. */
+static int QuirkProbeDarkPalette = -1;
+
+static BOOL
+QuirkProbeUsesDarkPalette (void)
+{
+  if (QuirkProbeDarkPalette < 0)
+    {
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+      QuirkProbeDarkPalette = (background != nil
+        && ([background redComponent] + [background greenComponent] + [background blueComponent]) * 255.0 < 383.0) ? 1 : 0;
+    }
+  return QuirkProbeDarkPalette == 1;
+}
+
+/* Text on a control: dark text on a light one, well below the Adwaita
+   borders and fills, and below the accent blue, which only focus rings
+   use here. In the dark palette, light text on a dark one, as far above
+   them (the same distance from the background, the other way). */
 static BOOL
 QuirkProbeIsTextInk (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (red + green + blue) > 551;
+    }
   return (red + green + blue) < 306;
 }
 
+/* The window background's red + green + blue, 0-765. Read once. */
+static NSInteger QuirkProbeWindowSum = -1;
+
+static NSInteger
+QuirkProbeWindowBackgroundSum (void)
+{
+  if (QuirkProbeWindowSum < 0)
+    {
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+      QuirkProbeWindowSum = (background == nil) ? 750
+        : lround (([background redComponent] + [background greenComponent] + [background blueComponent]) * 255.0);
+    }
+  return QuirkProbeWindowSum;
+}
+
 /* Anything visibly darker than a white background: dim text, grid lines,
-   borders. */
+   borders. In the dark palette, the same distance the other way: visibly
+   lighter than the window background (the view background is darker
+   still), since there lines and text are lighter than what's under them. */
 static BOOL
 QuirkProbeIsNotWhite (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (NSInteger)(red + green + blue) > QuirkProbeWindowBackgroundSum () + 45;
+    }
   return (red + green + blue) < 705;
 }
 
@@ -175,6 +292,14 @@ QuirkProbeIsInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   NSInteger difference = (NSInteger)(red + green + blue) - (NSInteger)QuirkProbeInkBackground;
 
   return difference > 150 || difference < -150;
+}
+
+/* Ink lighter than the background whose sum is QuirkProbeInkBackground
+   by more than 60: a dimmed light glyph on a dark fill. */
+static BOOL
+QuirkProbeIsLighterInk (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return (NSInteger)(red + green + blue) > (NSInteger)QuirkProbeInkBackground + 60;
 }
 
 /* How far the ink in `area` is from the background, at most. */
@@ -203,11 +328,121 @@ QuirkProbeIsMagenta (NSUInteger red, NSUInteger green, NSUInteger blue)
   return red > 200 && green < 80 && blue > 200;
 }
 
-/* The focus ring: the accent blue blended toward the window background. */
+/* NSColor's darkGrayColor (85, 85, 85), within 12 on each channel. */
+static BOOL
+QuirkProbeIsDarkGray (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return labs ((long)red - 85) <= 12 && labs ((long)green - 85) <= 12 && labs ((long)blue - 85) <= 12;
+}
+
+/* The accent blue at full strength in any palette (a selected tab's
+   underline): the light-palette focus test, which the dark accent #78aeed
+   also meets. */
+static BOOL
+QuirkProbeIsStrongAccent (NSUInteger red, NSUInteger green, NSUInteger blue)
+{
+  return blue > 200 && blue > red + 30;
+}
+
+/* The focus ring in the dark palette: GnomeThemeDrawFocusRing strokes
+   keyboardFocusIndicatorColor blended 0.68 toward windowBackgroundColor,
+   about (62, 79, 102) for the blue accent on #222226. Read once. */
+static NSInteger QuirkProbeRingExpected[3] = { -1, -1, -1 };
+static const NSInteger QuirkProbeRingTolerance = 18;
+
+static void
+QuirkProbeExpectedRing (NSInteger rgb[3])
+{
+  if (QuirkProbeRingExpected[0] < 0)
+    {
+      NSColor *accent = [[NSColor keyboardFocusIndicatorColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      NSColor *ring = [accent blendedColorWithFraction: 0.68 ofColor: background];
+
+      ring = [ring colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+      QuirkProbeRingExpected[0] = lround ([ring redComponent] * 255.0);
+      QuirkProbeRingExpected[1] = lround ([ring greenComponent] * 255.0);
+      QuirkProbeRingExpected[2] = lround ([ring blueComponent] * 255.0);
+    }
+  rgb[0] = QuirkProbeRingExpected[0];
+  rgb[1] = QuirkProbeRingExpected[1];
+  rgb[2] = QuirkProbeRingExpected[2];
+}
+
+/* The focus ring: the accent blue blended toward the window background.
+   In the light palette, a light blue; in the dark one, within
+   QuirkProbeRingTolerance of the expected blend on every channel, and
+   still blue (a neutral grey near it isn't the ring). */
 static BOOL
 QuirkProbeIsFocusBlue (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      NSInteger expected[3];
+
+      QuirkProbeExpectedRing (expected);
+      return labs ((NSInteger)red - expected[0]) <= QuirkProbeRingTolerance
+        && labs ((NSInteger)green - expected[1]) <= QuirkProbeRingTolerance
+        && labs ((NSInteger)blue - expected[2]) <= QuirkProbeRingTolerance
+        && blue > red + 20;
+    }
   return blue > 200 && blue > red + 30;
+}
+
+/* Dark palette only: whether QuirkProbeIsFocusBlue tells the expected ring
+   from what's around it: it must accept the expected colour and reject the
+   window background, a high-contrast border (the background halfway to
+   the text) and a button fill (10% toward the text). On failure `detail`
+   says why, and a check reports "detector invalid" rather than a result. */
+static BOOL
+QuirkProbeFocusDetectorValid (NSString **detail)
+{
+  NSColor *background = [[NSColor windowBackgroundColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *text = [[NSColor controlTextColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *rejects[3];
+  NSString *names[3] = { @"background", @"border", @"button fill" };
+  NSInteger expected[3];
+  int i;
+
+  QuirkProbeExpectedRing (expected);
+  rejects[0] = background;
+  rejects[1] = [[background blendedColorWithFraction: 0.5 ofColor: text] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  rejects[2] = [[background blendedColorWithFraction: 0.1 ofColor: text] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  if (QuirkProbeIsFocusBlue (expected[0], expected[1], expected[2]) == NO)
+    {
+      *detail = [NSString stringWithFormat: @"detector invalid: rejects the expected ring (%ld,%ld,%ld)",
+        (long)expected[0], (long)expected[1], (long)expected[2]];
+      return NO;
+    }
+  for (i = 0; i < 3; i++)
+    {
+      NSUInteger r = lround ([rejects[i] redComponent] * 255.0);
+      NSUInteger g = lround ([rejects[i] greenComponent] * 255.0);
+      NSUInteger b = lround ([rejects[i] blueComponent] * 255.0);
+
+      if (QuirkProbeIsFocusBlue (r, g, b))
+        {
+          *detail = [NSString stringWithFormat: @"detector invalid: accepts the %@ (%lu,%lu,%lu)",
+            names[i], (unsigned long)r, (unsigned long)g, (unsigned long)b];
+          return NO;
+        }
+    }
+  return YES;
+}
+
+/* The colour of one pixel (top-left origin), 0-255 per channel. */
+static void
+QuirkProbeRingPixel (NSBitmapImageRep *rep, NSInteger x, NSInteger y, NSUInteger rgb[3])
+{
+  NSUInteger pixel[5];
+  NSInteger bits = [rep bitsPerSample];
+  NSUInteger maxValue = (bits >= 16) ? 65535 : ((1u << bits) - 1);
+  NSInteger start = ([rep hasAlpha] && ([rep bitmapFormat] & NSAlphaFirstBitmapFormat)) ? 1 : 0;
+
+  [rep getPixel: pixel atX: x y: y];
+  rgb[0] = pixel[start] * 255 / maxValue;
+  rgb[1] = pixel[start + 1] * 255 / maxValue;
+  rgb[2] = pixel[start + 2] * 255 / maxValue;
 }
 
 /* Strong red, in no palette: the About panel probe's icon. */
@@ -813,6 +1048,104 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
 - (void) checkPrimaryMenuInHeaderBar;
 @end
 
+/* The theme's settings (GnomeThemeSettings), for whether it's dark. */
+@interface NSObject (QuirkProbeDimSettings)
+- (id) settings;
+- (BOOL) prefersDarkAppearance;
+@end
+
+/* An opaque view of one colour that counts its draws (goal #2218). */
+/* Armed by a tile (dialog-dim-lifetime): the test frame view's next marks raise. */
+static int QuirkProbeFrameMarkRaises;
+
+@interface QuirkProbeDimTile : NSView
+{
+@public
+  NSColor *_fill;
+  NSUInteger _draws;
+  /* Test hooks (dialog-dim-guard): raise from -isHiddenOrHasHiddenAncestor
+     this many times; and, once, while drawing, repaint another tile and
+     have its window display (a nested pass). */
+  NSUInteger _raises;
+  QuirkProbeDimTile *_nestTile;
+  NSColor *_nestFill;
+  BOOL _nestAlways; /* keep _nestTile: nest on every draw */
+  BOOL _armMarkRaise; /* drawing arms one raise in the test frame view */
+  /* dialog-nesting: nest with a direct -display instead of
+     -displayIfNeeded; raise from -drawRect: (after filling) this many
+     times; and, once, end _endParent's dialog _endPanel while drawing. */
+  BOOL _nestDirect;
+  NSUInteger _drawRaises;
+  NSWindow *_endParent;
+  NSWindow *_endPanel;
+}
+@end
+
+@implementation QuirkProbeDimTile
+
+- (BOOL) isOpaque
+{
+  return YES;
+}
+
+- (BOOL) isHiddenOrHasHiddenAncestor
+{
+  if (_raises > 0)
+    {
+      _raises--;
+      [NSException raise: @"QuirkProbeDimTileRaise" format: @"raised by the test tile"];
+    }
+  return [super isHiddenOrHasHiddenAncestor];
+}
+
+- (void) drawRect: (NSRect)dirty
+{
+  QuirkProbeDimTile *nest = _nestTile;
+
+  _draws++;
+  if (_armMarkRaise)
+    {
+      QuirkProbeFrameMarkRaises = 1;
+    }
+  [_fill set];
+  NSRectFill (dirty);
+  if (nest != nil)
+    {
+      if (_nestAlways == NO)
+        {
+          _nestTile = nil;
+        }
+      ASSIGN (nest->_fill, _nestFill);
+      if (_nestDirect)
+        {
+          [nest display];
+        }
+      else
+        {
+          [nest setNeedsDisplay: YES];
+          [[nest window] displayIfNeeded];
+        }
+    }
+  if (_endParent != nil)
+    {
+      NSWindow *parent = _endParent, *panel = _endPanel;
+
+      _endParent = nil;
+      _endPanel = nil;
+      [[NSNotificationCenter defaultCenter]
+        postNotificationName: @"TRDialogDidEndNotification"
+                      object: parent
+                    userInfo: [NSDictionary dictionaryWithObject: panel forKey: @"TRDialogPanel"]];
+    }
+  if (_drawRaises > 0)
+    {
+      _drawRaises--;
+      [NSException raise: @"QuirkProbeDimTileDrawRaise" format: @"raised from -drawRect: by the test tile"];
+    }
+}
+
+@end
+
 /* An icon-only toolbar as a GNOME-style app makes it: an image item and a
    34pt button (libadwaita's size) as a view item. */
 @interface QuirkProbeRowToolbarDelegate : NSObject
@@ -1170,6 +1503,1826 @@ QuirkProbeProfileDistance (NSArray *a, NSArray *b, BOOL reversed)
       printf ("%-5s %s\n", [status UTF8String], [ident UTF8String]);
     }
   fflush (stdout);
+}
+
+/* Trellis dialogs: who owns the dim (goal #2204). The theme listens for
+   TRDialogWillShowNotification and TRDialogDidEndNotification by name, so
+   plain panels stand in for TRDialog's. Two dialogs may be up on one
+   window (TRDialog.m refuses only a second -beginForWindow: on the same
+   dialog), and either may end first: the dim stays until the last one
+   ends, each panel gets its own background back when it ends, and a
+   DidEnd for a panel the theme never saw changes nothing. */
+static NSUInteger
+DlgOwnOverlays (NSWindow *parent)
+{
+  Class overlayClass = NSClassFromString (@"GnomeThemeDialogOverlay");
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+  NSUInteger count = 0;
+
+  while ((view = [e nextObject]) != nil)
+    {
+      if (overlayClass != Nil && [view isKindOfClass: overlayClass])
+        {
+          count++;
+        }
+    }
+  return count;
+}
+
+static NSUInteger
+DlgOwnSheetOverlays (NSWindow *parent)
+{
+  Class sheetClass = NSClassFromString (@"GnomeThemeSheetOverlay");
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+  NSUInteger count = 0;
+
+  while ((view = [e nextObject]) != nil)
+    {
+      if (sheetClass != Nil && [view isKindOfClass: sheetClass])
+        {
+          count++;
+        }
+    }
+  return count;
+}
+
+/* The panel the dim's shadow and corners follow (the overlay's _panel),
+   or nil without an overlay. */
+static NSWindow *
+DlgOwnTarget (NSWindow *parent)
+{
+  Class overlayClass = NSClassFromString (@"GnomeThemeDialogOverlay");
+  Ivar ivar = (overlayClass != Nil) ? class_getInstanceVariable (overlayClass, "_panel") : NULL;
+  NSEnumerator *e = [[[[parent contentView] superview] subviews] objectEnumerator];
+  NSView *view;
+
+  while (ivar != NULL && (view = [e nextObject]) != nil)
+    {
+      if ([view isKindOfClass: overlayClass])
+        {
+          return object_getIvar (view, ivar);
+        }
+    }
+  return nil;
+}
+
+static void
+DlgOwnPost (NSString *name, NSWindow *parent, NSWindow *panel)
+{
+  [[NSNotificationCenter defaultCenter]
+    postNotificationName: name
+                  object: parent
+                userInfo: [NSDictionary dictionaryWithObject: panel forKey: @"TRDialogPanel"]];
+}
+
+- (NSPanel *) dlgOwnPanelOver: (NSWindow *)parent at: (CGFloat)dx colour: (NSColor *)colour
+{
+  NSRect frame = [parent frame];
+  NSPanel *panel = [[NSPanel alloc] initWithContentRect: NSMakeRect (NSMinX (frame) + dx, NSMinY (frame) + 40, 120, 80)
+                                              styleMask: NSBorderlessWindowMask
+                                                backing: NSBackingStoreBuffered
+                                                  defer: NO];
+
+  [panel setReleasedWhenClosed: NO];
+  [panel setBackgroundColor: colour];
+  [_windows addObject: panel];
+  RELEASE (panel);
+  [panel orderFront: nil];
+  return panel;
+}
+
+- (void) checkDialogOverlayOwnership
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 0.8 green: 0.1 blue: 0.1 alpha: 1.0];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0.1 green: 0.7 blue: 0.2 alpha: 1.0];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0.1 green: 0.2 blue: 0.8 alpha: 1.0];
+  NSWindow *parent;
+  NSPanel *a, *b, *c;
+  NSMutableArray *bad;
+  NSUInteger n;
+
+#define DLGOWN_EXPECT(cond, what) do { if (!(cond)) [bad addObject: (what)]; } while (0)
+#define DLGOWN_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: @"as expected"]; \
+    else [self fail: (ident) detail: [bad componentsJoinedByString: @"; "]]; } while (0)
+
+  /* Normal: one dialog shows and ends. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  DlgOwnPost (willShow, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"after show: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"after show: A's background not taken");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"after end: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"after end: A's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-normal");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Replacement: A, then B over the same window; A ends first. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B shown: A's background given back while A is still up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"A ended, B up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended: A's background not given back");
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green] == NO, @"A ended: B's background given back while B is up");
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"both ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B ended: B's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-replacement");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Out of order: A, then B; B ends first, then A. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B ended, A up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B ended: B's background not given back");
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B ended: A's background given back while A is up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"both ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended: A's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-out-of-order");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Duplicates: A's WillShow twice, its DidEnd twice; and a DidEnd for a
+     panel never shown (C) while A is up. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  c = [self dlgOwnPanelOver: parent at: 200 colour: blue];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"A shown twice: %lu overlays", (unsigned long)n]));
+  DlgOwnPost (didEnd, parent, c);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"DidEnd for unseen C: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[c backgroundColor] isEqual: blue], @"DidEnd for unseen C: C's background changed");
+  DlgOwnPost (didEnd, parent, a);
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"A ended twice: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"A ended twice: A's background not its own");
+  DLGOWN_REPORT (@"dialog-owner-duplicate");
+  [a orderOut: nil];
+  [c orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Parent teardown: A and B up, the parent closes. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  [parent close];
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"parent closed: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red], @"parent closed: A's background not given back");
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"parent closed: B's background not given back");
+  DLGOWN_REPORT (@"dialog-owner-parent-closed");
+  [a orderOut: nil];
+  [b orderOut: nil];
+
+  /* Panel closed directly while another is up: B closes, A stays. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 200 colour: green];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  [b close];
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B closed, A up: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([[b backgroundColor] isEqual: green], @"B closed: B's background not given back");
+  DLGOWN_EXPECT ([[a backgroundColor] isEqual: red] == NO, @"B closed: A's background given back while A is up");
+  DlgOwnPost (didEnd, parent, a);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"A ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_REPORT (@"dialog-owner-panel-closed");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Sheets keep their own overlay: a dialog ending doesn't take the
+     sheet's dim, and a sheet ending doesn't take the dialog's. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  [[NSNotificationCenter defaultCenter] postNotificationName: NSWindowWillBeginSheetNotification object: parent];
+  DlgOwnPost (willShow, parent, a);
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 1 && DlgOwnOverlays (parent) == 1, @"sheet and dialog: not one overlay each");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 1, @"dialog ended: sheet overlay gone");
+  DLGOWN_EXPECT (DlgOwnOverlays (parent) == 0, @"dialog ended: dialog overlay left");
+  DlgOwnPost (willShow, parent, a);
+  [[NSNotificationCenter defaultCenter] postNotificationName: NSWindowDidEndSheetNotification object: parent];
+  DLGOWN_EXPECT (DlgOwnSheetOverlays (parent) == 0, @"sheet ended: sheet overlay left");
+  DLGOWN_EXPECT (DlgOwnOverlays (parent) == 1, @"sheet ended: dialog overlay gone");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_REPORT (@"dialog-owner-sheet-separate");
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+  /* Shown again: A, B, C, then A once more. A is the newest, and stays
+     so when B ends; each panel gets back the very colour it had (not a
+     copy, and not the dimmed one taken while it was up). Synthetic: a
+     real TRDialog can't post a second WillShow for a panel that is up
+     (-beginForWindow: returns while it is shown), but anything posting
+     the names can. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 20 colour: red];
+  b = [self dlgOwnPanelOver: parent at: 140 colour: green];
+  c = [self dlgOwnPanelOver: parent at: 260 colour: blue];
+  DlgOwnPost (willShow, parent, a);
+  DlgOwnPost (willShow, parent, b);
+  DlgOwnPost (willShow, parent, c);
+  DlgOwnPost (willShow, parent, a);
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == a, @"A shown again: the shadow isn't on A");
+  DlgOwnPost (didEnd, parent, b);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 1, ([NSString stringWithFormat: @"B ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == a, ([NSString stringWithFormat: @"B ended: the shadow moved off A (to %@)",
+    DlgOwnTarget (parent) == c ? @"C" : DlgOwnTarget (parent) == b ? @"B" : @"other"]));
+  DLGOWN_EXPECT ([b backgroundColor] == green, @"B ended: B's own colour not given back");
+  DLGOWN_EXPECT ([a backgroundColor] != red && [c backgroundColor] != blue, @"B ended: A's or C's colour given back while up");
+  DlgOwnPost (didEnd, parent, a);
+  DLGOWN_EXPECT (DlgOwnTarget (parent) == c, @"A ended: the shadow isn't on C");
+  DLGOWN_EXPECT ([a backgroundColor] == red, @"A ended: A's own colour not given back (dimmed one kept?)");
+  DLGOWN_EXPECT ([c backgroundColor] != blue, @"A ended: C's colour given back while up");
+  DlgOwnPost (willShow, parent, c);
+  DlgOwnPost (didEnd, parent, c);
+  n = DlgOwnOverlays (parent);
+  DLGOWN_EXPECT (n == 0, ([NSString stringWithFormat: @"C ended: %lu overlays", (unsigned long)n]));
+  DLGOWN_EXPECT ([c backgroundColor] == blue, @"C ended: C's own colour not given back");
+  DLGOWN_EXPECT ([a backgroundColor] == red && [b backgroundColor] == green, @"C ended: A's or B's colour changed again");
+  DLGOWN_REPORT (@"dialog-owner-reshow-order");
+  [a orderOut: nil];
+  [b orderOut: nil];
+  [c orderOut: nil];
+  [parent orderOut: nil];
+
+  /* No background of its own: GNUstep's -setBackgroundColor: takes nil
+     and -backgroundColor gives it back. The panel ends with nil again,
+     not with the dimmed colour. */
+  bad = [NSMutableArray array];
+  parent = [self windowWithFrame: NSMakeRect (80, 300, 400, 240) title: @"QuirkProbe Dialog Owner"];
+  [parent orderFront: nil];
+  a = [self dlgOwnPanelOver: parent at: 40 colour: red];
+  [a setBackgroundColor: nil];
+  if ([a backgroundColor] != nil)
+    {
+      [self skip: @"dialog-owner-nil-background" detail: @"this NSWindow won't keep a nil background"];
+    }
+  else
+    {
+      DlgOwnPost (willShow, parent, a);
+      DLGOWN_EXPECT ([a backgroundColor] != nil, @"shown: no dim taken");
+      DlgOwnPost (didEnd, parent, a);
+      DLGOWN_EXPECT ([a backgroundColor] == nil, ([NSString stringWithFormat: @"ended: background %@, not nil",
+        [a backgroundColor]]));
+      DLGOWN_EXPECT (DlgOwnOverlays (parent) == 0, @"ended: overlay left");
+      DLGOWN_REPORT (@"dialog-owner-nil-background");
+    }
+  [a orderOut: nil];
+  [parent orderOut: nil];
+
+#undef DLGOWN_EXPECT
+#undef DLGOWN_REPORT
+}
+
+/* A dialog's dim over a window whose content repaints part of itself
+   (goal #2218). libs-gui sends a view's dirty rect only up to its first
+   opaque ancestor, so an opaque view, or the toolbar in its own row
+   (opaque: its background has alpha 1), repaints without the overlay
+   drawn over it. The window's buffer is read as it is, never re-rendered
+   to look: cacheDisplayInRect: would redraw it all and hide the bug. */
+static NSString *
+DlgRedrawHex (NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  if (rgb == nil)
+    {
+      return @"none";
+    }
+  return [NSString stringWithFormat: @"#%02x%02x%02x",
+    (int)lround ([rgb redComponent] * 255), (int)lround ([rgb greenComponent] * 255),
+    (int)lround ([rgb blueComponent] * 255)];
+}
+
+/* What the window's buffer holds at a frame-view point, read without
+   drawing. */
+static NSColor *
+DlgRedrawRead (NSWindow *window, NSPoint point)
+{
+  NSView *frameView = [[window contentView] superview];
+  NSBitmapImageRep *rep;
+  NSColor *color;
+
+  [frameView lockFocus];
+  rep = [[NSBitmapImageRep alloc] initWithFocusedViewRect: NSMakeRect (floor (point.x), floor (point.y), 1, 1)];
+  [frameView unlockFocus];
+  color = [[rep colorAtX: 0 y: 0] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  RELEASE (rep);
+  return color;
+}
+
+/* c under the dim: (0, 0, 6/255) at 14%, or 50% when the theme is dark
+   (GnomeThemeSheets.m). */
+static NSColor *
+DlgRedrawDimmed (NSColor *color)
+{
+  NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  id theme = [GSTheme theme];
+  id settings = [theme respondsToSelector: @selector(settings)] ? [theme settings] : nil;
+  CGFloat dim = ([settings respondsToSelector: @selector(prefersDarkAppearance)]
+                 && [settings prefersDarkAppearance]) ? 0.50 : 0.14;
+
+  return [NSColor colorWithCalibratedRed: [rgb redComponent] * (1 - dim)
+                                   green: [rgb greenComponent] * (1 - dim)
+                                    blue: [rgb blueComponent] * (1 - dim) + (6.0 / 255) * dim
+                                   alpha: 1];
+}
+
+static BOOL
+DlgRedrawNear (NSColor *a, NSColor *b)
+{
+  NSColor *x = [a colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *y = [b colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+
+  return x != nil && y != nil
+    && fabs ([x redComponent] - [y redComponent]) * 255 <= 3
+    && fabs ([x greenComponent] - [y greenComponent]) * 255 <= 3
+    && fabs ([x blueComponent] - [y blueComponent]) * 255 <= 3;
+}
+
+- (void) checkDialogDimPartialRedraw
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent;
+  NSView *frameView;
+  QuirkProbeDimTile *tileA, *tileB;
+  NSPanel *p1, *p2;
+  NSPoint atA, atPlain;
+  NSColor *plain, *got;
+  NSArray *steps;
+  NSUInteger i, bDraws;
+
+#define DLGREDRAW_EXPECT(what, point, want) do { \
+    got = DlgRedrawRead (parent, (point)); \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+
+  parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Redraw"];
+  tileA = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  tileB = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (300, 20, 80, 60)]);
+  tileA->_fill = RETAIN (red);
+  tileB->_fill = RETAIN (grey);
+  [[parent contentView] addSubview: tileA];
+  [[parent contentView] addSubview: tileB];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atA = [frameView convertPoint: NSMakePoint (40, 40) fromView: tileA];
+  atPlain = [frameView convertPoint: NSMakePoint (150, 40) fromView: [parent contentView]];
+  plain = DlgRedrawRead (parent, atPlain);
+  [seen addObject: [NSString stringWithFormat: @"plain undimmed %@", DlgRedrawHex (plain)]];
+
+  /* Up high and to the right: its shadow (54px at most) stays off the
+     samples. */
+  p1 = [self dlgOwnPanelOver: parent at: 150 colour: grey];
+  [p1 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 150, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, p1);
+  [parent display];
+  DLGREDRAW_EXPECT (@"shown, A", atA, DlgRedrawDimmed (red));
+  DLGREDRAW_EXPECT (@"shown, plain", atPlain, DlgRedrawDimmed (plain));
+
+  /* A alone repaints, again and again: dimmed each time, once. */
+  bDraws = tileB->_draws;
+  steps = [NSArray arrayWithObjects: green, blue, red, nil];
+  for (i = 0; i < [steps count]; i++)
+    {
+      ASSIGN (tileA->_fill, [steps objectAtIndex: i]);
+      [tileA setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      DLGREDRAW_EXPECT (([NSString stringWithFormat: @"repaint %lu, A", (unsigned long)i + 1]),
+        atA, DlgRedrawDimmed ([steps objectAtIndex: i]));
+    }
+  DLGREDRAW_EXPECT (@"after repaints, plain", atPlain, DlgRedrawDimmed (plain));
+  if (tileB->_draws != bDraws)
+    {
+      [bad addObject: [NSString stringWithFormat: @"B drew %lu times during A's repaints: not a partial pass",
+        (unsigned long)(tileB->_draws - bDraws)]];
+    }
+
+  /* Two dialogs: one ends, the dim stays for the other's sake. */
+  p2 = [self dlgOwnPanelOver: parent at: 260 colour: grey];
+  [p2 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, p2);
+  DlgOwnPost (didEnd, parent, p1);
+  ASSIGN (tileA->_fill, green);
+  [tileA setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGREDRAW_EXPECT (@"one of two ended, A", atA, DlgRedrawDimmed (green));
+  DlgOwnPost (didEnd, parent, p2);
+  [parent displayIfNeeded];
+  ASSIGN (tileA->_fill, blue);
+  [tileA setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGREDRAW_EXPECT (@"both ended, A", atA, blue);
+  DLGREDRAW_EXPECT (@"both ended, plain", atPlain, plain);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-partial-redraw" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-partial-redraw" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [p1 orderOut: nil];
+  [p2 orderOut: nil];
+  [parent orderOut: nil];
+
+  /* The toolbar in its own row. */
+  {
+    QuirkProbeRowToolbarDelegate *delegate = [QuirkProbeRowToolbarDelegate new];
+    NSToolbar *toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeDimRow"]);
+    NSView *toolbarView;
+    NSRect toolbarFrame;
+    NSPoint atBar;
+    NSColor *bar;
+    NSUInteger contentDraws;
+
+    bad = [NSMutableArray array];
+    seen = [NSMutableArray array];
+    parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 200) title: @"QuirkProbe Dialog Redraw Toolbar"];
+    tileA = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+    tileA->_fill = RETAIN (grey);
+    [[parent contentView] addSubview: tileA];
+    [toolbar setDelegate: delegate];
+    [parent setToolbar: toolbar];
+    [parent orderFront: nil];
+    [parent display];
+    frameView = [[parent contentView] superview];
+    toolbarView = QuirkProbeFindViewOfClass (frameView, NSClassFromString (@"GSToolbarView"));
+    if (toolbarView == nil || [toolbarView window] != parent
+        || ([frameView respondsToSelector: @selector(holdsToolbarInBar)] && [(id)frameView holdsToolbarInBar]))
+      {
+        [self skip: @"dialog-dim-toolbar-row-redraw" detail: @"no toolbar in its own row here"];
+        [parent orderOut: nil];
+        return;
+      }
+    toolbarFrame = [frameView convertRect: [toolbarView bounds] fromView: toolbarView];
+    atBar = NSMakePoint (NSMaxX (toolbarFrame) - 12, NSMidY (toolbarFrame));
+    bar = DlgRedrawRead (parent, atBar);
+    [seen addObject: [NSString stringWithFormat: @"toolbar opaque %@, undimmed %@",
+      [toolbarView isOpaque] ? @"yes" : @"no", DlgRedrawHex (bar)]];
+    p1 = [self dlgOwnPanelOver: parent at: 20 colour: grey];
+    [p1 setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 20, NSMinY ([parent frame]) + 10)];
+    DlgOwnPost (willShow, parent, p1);
+    [parent display];
+    DLGREDRAW_EXPECT (@"shown, toolbar", atBar, DlgRedrawDimmed (bar));
+    contentDraws = tileA->_draws;
+    [toolbarView setNeedsDisplay: YES];
+    [parent displayIfNeeded];
+    DLGREDRAW_EXPECT (@"toolbar repainted", atBar, DlgRedrawDimmed (bar));
+    if (tileA->_draws != contentDraws)
+      {
+        [bad addObject: @"the content drew during the toolbar's repaint: not a partial pass"];
+      }
+    DlgOwnPost (didEnd, parent, p1);
+    [parent displayIfNeeded];
+    [toolbarView setNeedsDisplay: YES];
+    [parent displayIfNeeded];
+    DLGREDRAW_EXPECT (@"ended, toolbar", atBar, bar);
+    if ([bad count] == 0)
+      [self pass: @"dialog-dim-toolbar-row-redraw" detail: [seen componentsJoinedByString: @"; "]];
+    else
+      [self fail: @"dialog-dim-toolbar-row-redraw" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+        [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+    [p1 orderOut: nil];
+    [parent orderOut: nil];
+  }
+#undef DLGREDRAW_EXPECT
+}
+
+/* The redraw repair's guard (goal #2218 review): an exception while the
+   theme gathers the dirty rects, and one window's pass displaying another
+   window (and that one coming back) while it draws. Two dimmed parents. */
+- (NSWindow *) dlgGuardParentAt: (CGFloat)y tiles: (QuirkProbeDimTile **)tiles count: (NSUInteger)count
+{
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, y, 400, 200) title: @"QuirkProbe Dialog Guard"];
+  NSPanel *panel;
+  NSUInteger i;
+
+  for (i = 0; i < count; i++)
+    {
+      tiles[i] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20 + 100 * i, 20, 80, 60)]);
+      tiles[i]->_fill = RETAIN (red);
+      [[parent contentView] addSubview: tiles[i]];
+    }
+  [parent orderFront: nil];
+  [parent display];
+  panel = [self dlgOwnPanelOver: parent at: 0 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 120)];
+  DlgOwnPost (@"TRDialogWillShowNotification", parent, panel);
+  [parent display];
+  return parent;
+}
+
+- (NSColor *) dlgGuardColourOf: (QuirkProbeDimTile *)tile
+{
+  NSView *frameView = [[[tile window] contentView] superview];
+
+  return DlgRedrawRead ([tile window], [frameView convertPoint: NSMakePoint (NSMidX ([tile bounds]), NSMidY ([tile bounds]))
+                                                      fromView: tile]);
+}
+
+- (void) dlgGuardEnd: (NSWindow *)parent
+{
+  NSWindow *panel;
+  NSUInteger guard = 0;
+
+  while ((panel = DlgOwnTarget (parent)) != nil && guard++ < 8)
+    {
+      DlgOwnPost (@"TRDialogDidEndNotification", parent, panel);
+      [panel orderOut: nil];
+    }
+  [parent orderOut: nil];
+}
+
+/* Ordinary display cycles: the run loop's autodisplay, nothing dirtied. */
+- (void) dlgSameCycles: (NSUInteger)count
+{
+  NSUInteger i;
+
+  for (i = 0; i < count; i++)
+    {
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+    }
+}
+
+/* A window's own nested pass (A, then B, then A again while A draws) gets
+   the plain pass: what it draws then must still end up dimmed, by the
+   ordinary display cycles alone, without anyone dirtying it again; and
+   the window must go quiet. Forced recovery (dirtying it again) is the
+   separate control in dialog-dim-guard-nested-return. */
+- (void) checkDialogDimSameWindow
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *p[2];
+  NSWindow *pa, *pb, *pp;
+  NSMutableArray *bad, *seen;
+  NSColor *got;
+  NSUInteger i, before[3], after[3];
+
+  /* Stale after the outer pass: repaired by ordinary cycles? */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, blue);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"after the outer pass %@", DlgRedrawHex (got)]];
+  for (i = 1; i <= 3; i++)
+    {
+      before[0] = a[0]->_draws; before[1] = a[1]->_draws; before[2] = b[0]->_draws;
+      [self dlgSameCycles: 1];
+      after[0] = a[0]->_draws; after[1] = a[1]->_draws; after[2] = b[0]->_draws;
+      got = [self dlgGuardColourOf: a[1]];
+      [seen addObject: [NSString stringWithFormat: @"cycle %lu %@ (draws +%lu/+%lu/+%lu)", (unsigned long)i,
+        DlgRedrawHex (got), (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+        (unsigned long)(after[2] - before[2])]];
+    }
+  if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+    {
+      [bad addObject: [NSString stringWithFormat: @"A's second tile still %@ after 3 ordinary cycles, wanted %@",
+        DlgRedrawHex (got), DlgRedrawHex (DlgRedrawDimmed (green))]];
+    }
+  if (after[0] != before[0] || after[1] != before[1] || after[2] != before[2])
+    {
+      [bad addObject: @"still drawing in the third cycle: not quiet"];
+    }
+  got = [self dlgGuardColourOf: a[0]];
+  if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+    {
+      [bad addObject: [NSString stringWithFormat: @"A's first tile %@", DlgRedrawHex (got)]];
+    }
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-stale" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-stale" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+
+  /* The same, but the dialog ends before any cycle: no dim anywhere after,
+     and quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, green);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, blue);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  [self dlgGuardEnd: pa];
+  [pa orderFront: nil];
+  [self dlgSameCycles: 2];
+  before[1] = a[1]->_draws;
+  [self dlgSameCycles: 1];
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"ended first: A's second tile %@", DlgRedrawHex (got)]];
+  if (!DlgRedrawNear (got, blue)) [bad addObject: [NSString stringWithFormat: @"A's second tile %@, wanted plain %@", DlgRedrawHex (got), DlgRedrawHex (blue)]];
+  got = [self dlgGuardColourOf: a[0]];
+  [seen addObject: [NSString stringWithFormat: @"A's first tile %@", DlgRedrawHex (got)]];
+  if (!DlgRedrawNear (got, blue)) [bad addObject: [NSString stringWithFormat: @"A's first tile %@, wanted plain %@", DlgRedrawHex (got), DlgRedrawHex (blue)]];
+  if (a[1]->_draws != before[1]) [bad addObject: @"still drawing: not quiet"];
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-ended" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-ended" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [pa orderOut: nil];
+  [self dlgGuardEnd: pb];
+
+  /* A tile that nests on every draw, into a tile inside it: any repair
+     redraws the nester, which nests again. The window must go quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pp = [self dlgGuardParentAt: 300 tiles: p count: 1];
+  p[1] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 15, 40, 30)]);
+  p[1]->_fill = RETAIN (blue);
+  [p[0] addSubview: p[1]];
+  p[0]->_nestTile = p[1];
+  p[0]->_nestAlways = YES;
+  ASSIGN (p[0]->_nestFill, blue);
+  [p[0] setNeedsDisplay: YES];
+  [pp displayIfNeeded];
+  [self dlgSameCycles: 3];
+  before[0] = p[0]->_draws; before[1] = p[1]->_draws;
+  [self dlgSameCycles: 3];
+  after[0] = p[0]->_draws; after[1] = p[1]->_draws;
+  [seen addObject: [NSString stringWithFormat: @"nester draws +%lu, inner +%lu over cycles 4-6; inner %@",
+    (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+    DlgRedrawHex ([self dlgGuardColourOf: p[1]])]];
+  if (after[0] != before[0] || after[1] != before[1]) [bad addObject: @"still drawing after 6 cycles: a redraw loop"];
+  p[0]->_nestTile = nil;
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-bounded" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-bounded" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pp];
+  /* The same with the inner tile a sibling on top, overlapping the nester:
+     the repair redraws the nester, which nests again. Only the bound stops
+     it; what the last nested pass drew is then left undimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pp = [self dlgGuardParentAt: 300 tiles: p count: 1];
+  p[1] = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (60, 30, 80, 40)]);
+  p[1]->_fill = RETAIN (blue);
+  [[pp contentView] addSubview: p[1]];
+  [pp display];
+  p[0]->_nestTile = p[1];
+  p[0]->_nestAlways = YES;
+  ASSIGN (p[0]->_nestFill, blue);
+  [p[0] setNeedsDisplay: YES];
+  [pp displayIfNeeded];
+  [self dlgSameCycles: 3];
+  before[0] = p[0]->_draws; before[1] = p[1]->_draws;
+  [self dlgSameCycles: 3];
+  after[0] = p[0]->_draws; after[1] = p[1]->_draws;
+  [seen addObject: [NSString stringWithFormat: @"nester draws %lu in all, +%lu over cycles 4-6; sibling +%lu; sibling %@",
+    (unsigned long)after[0], (unsigned long)(after[0] - before[0]), (unsigned long)(after[1] - before[1]),
+    DlgRedrawHex ([self dlgGuardColourOf: p[1]])]];
+  if (after[0] != before[0] || after[1] != before[1]) [bad addObject: @"still drawing after 6 cycles: a redraw loop"];
+  p[0]->_nestTile = nil;
+  if ([bad count] == 0) [self pass: @"dialog-dim-same-window-bounded-overlap" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-same-window-bounded-overlap" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pp];
+}
+
+/* dialog-dim-lifetime (lead #7643248): a window closed while its repair
+   is outstanding must not pass that state to a window made later at the
+   same address; and the deferred repair must not leak its rect if
+   marking the frame view raises. */
+static int QuirkProbeFrameMarkCalls;
+static IMP QuirkProbeFrameMarkOriginal;
+
+static void
+QuirkProbeRaisingFrameMark (id self, SEL _cmd, NSRect rect)
+{
+  QuirkProbeFrameMarkCalls++;
+  if (QuirkProbeFrameMarkRaises > 0)
+    {
+      QuirkProbeFrameMarkRaises--;
+      [NSException raise: @"QuirkProbeFrameMarkRaise" format: @"raised by the test frame view"];
+    }
+  ((void (*)(id, SEL, NSRect))QuirkProbeFrameMarkOriginal) (self, _cmd, rect);
+}
+
+/* A window's frame view that raises from -setNeedsDisplayInRect: when
+   armed. Returns the class to restore. */
+static Class
+QuirkProbeMakeFrameMarkRaise (NSView *frameView)
+{
+  Class original = object_getClass (frameView);
+  Class sub = objc_getClass ("QuirkProbeRaisingFrameView");
+  SEL sel = @selector(setNeedsDisplayInRect:);
+
+  if (sub == Nil)
+    {
+      Method m = class_getInstanceMethod (original, sel);
+
+      sub = objc_allocateClassPair (original, "QuirkProbeRaisingFrameView", 0);
+      class_addMethod (sub, sel, (IMP)QuirkProbeRaisingFrameMark, method_getTypeEncoding (m));
+      objc_registerClassPair (sub);
+    }
+  QuirkProbeFrameMarkOriginal = class_getMethodImplementation (original, sel);
+  object_setClass (frameView, sub);
+  return original;
+}
+
+/* The same-window stale arrangement: A's first tile, drawing, repaints B's
+   tile and has B display; B's, drawing, repaints A's second tile and has A
+   display (A's own nested pass). */
+- (void) dlgLifeArrange: (QuirkProbeDimTile **)a with: (QuirkProbeDimTile *)b
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+
+  a[0]->_nestTile = b;
+  ASSIGN (a[0]->_nestFill, blue);
+  b->_nestTile = a[1];
+  ASSIGN (b->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+}
+
+- (void) checkDialogDimLifetime
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *c[2];
+  NSWindow *pa, *pb, *pc = nil;
+  NSMutableArray *bad, *seen, *spare;
+  NSColor *got;
+  uintptr_t gone;
+  NSUInteger tries, windowsBefore, windowsAfter;
+  Class valueClass;
+  BOOL wasActive = GSDebugAllocationActive (YES);
+
+  /* 1. A closes while its repair is outstanding; a later window at A's
+        address gets the same arrangement and must be repaired as usual. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  spare = [NSMutableArray array];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  {
+    CREATE_AUTORELEASE_POOL (pool);
+    pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+    [self dlgLifeArrange: a with: b[0]];
+    [pa displayIfNeeded];
+    got = [self dlgGuardColourOf: a[1]];
+    [seen addObject: [NSString stringWithFormat: @"A after its pass %@ (repair outstanding)", DlgRedrawHex (got)]];
+    gone = (uintptr_t)pa;
+    windowsBefore = GSDebugAllocationCount ([NSWindow class]);
+    [self dlgGuardEnd: pa];
+    [pa close];
+    [_windows removeObjectIdenticalTo: pa];
+    pa = nil;
+    [pool release];
+  }
+  windowsAfter = GSDebugAllocationCount ([NSWindow class]);
+  [seen addObject: [NSString stringWithFormat: @"A closed: NSWindow instances %lu → %lu",
+    (unsigned long)windowsBefore, (unsigned long)windowsAfter]];
+  for (tries = 0; tries < 12; tries++)
+    {
+      NSWindow *w = [self dlgGuardParentAt: 300 tiles: c count: 2];
+
+      if ((uintptr_t)w == gone)
+        {
+          pc = w;
+          break;
+        }
+      [spare addObject: w];
+    }
+  if (pc == nil)
+    {
+      [seen addObject: [NSString stringWithFormat: @"no window came back at A's address in %lu tries: case not reached",
+        (unsigned long)tries]];
+      [self known: @"dialog-dim-lifetime-reuse" detail: [seen componentsJoinedByString: @"; "]];
+    }
+  else
+    {
+      NSUInteger i;
+
+      [seen addObject: [NSString stringWithFormat: @"window %lu came back at A's address", (unsigned long)tries + 1]];
+      [self dlgLifeArrange: c with: b[0]];
+      [pc displayIfNeeded];
+      got = [self dlgGuardColourOf: c[1]];
+      [seen addObject: [NSString stringWithFormat: @"its pass %@", DlgRedrawHex (got)]];
+      for (i = 1; i <= 2; i++)
+        {
+          [self dlgSameCycles: 1];
+          got = [self dlgGuardColourOf: c[1]];
+          [seen addObject: [NSString stringWithFormat: @"cycle %lu %@", (unsigned long)i, DlgRedrawHex (got)]];
+        }
+      if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+        {
+          [bad addObject: [NSString stringWithFormat: @"the new window's second tile still %@, wanted %@",
+            DlgRedrawHex (got), DlgRedrawHex (DlgRedrawDimmed (green))]];
+        }
+      if ([bad count] == 0) [self pass: @"dialog-dim-lifetime-reuse" detail: [seen componentsJoinedByString: @"; "]];
+      else [self fail: @"dialog-dim-lifetime-reuse" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+        [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+      [self dlgGuardEnd: pc];
+    }
+  {
+    NSEnumerator *e = [spare objectEnumerator];
+    NSWindow *w;
+
+    while ((w = [e nextObject]) != nil)
+      [self dlgGuardEnd: w];
+  }
+
+  /* 2. Marking the frame view for the deferred repair raises: the rect
+        waiting for it must not be left retained. Armed by A's second tile
+        drawing in A's nested pass, so the next mark is the repair's. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  valueClass = [[NSValue valueWithRect: NSZeroRect] class];
+  {
+    NSView *frameView;
+    Class restore;
+    NSUInteger valuesBefore, valuesAfter;
+    BOOL caught = NO;
+    int marksBefore;
+
+    pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+    frameView = [[pa contentView] superview];
+    restore = QuirkProbeMakeFrameMarkRaise (frameView);
+    [self dlgLifeArrange: a with: b[0]];
+    a[1]->_armMarkRaise = YES;
+    QuirkProbeFrameMarkRaises = 0;
+    {
+      CREATE_AUTORELEASE_POOL (pool);
+      valuesBefore = GSDebugAllocationCount (valueClass);
+      marksBefore = QuirkProbeFrameMarkCalls;
+      NS_DURING
+        [pa displayIfNeeded];
+      NS_HANDLER
+        caught = [[localException name] isEqualToString: @"QuirkProbeFrameMarkRaise"];
+      NS_ENDHANDLER
+      [pool release];
+    }
+    valuesAfter = GSDebugAllocationCount (valueClass);
+    a[1]->_armMarkRaise = NO;
+    QuirkProbeFrameMarkRaises = 0;
+    object_setClass (frameView, restore);
+    [seen addObject: [NSString stringWithFormat: @"the repair's mark raised: %@; frame-view marks during the pass %d; "
+      @"%@ instances %lu before, %lu after", caught ? @"caught" : @"no exception",
+      QuirkProbeFrameMarkCalls - marksBefore, NSStringFromClass (valueClass),
+      (unsigned long)valuesBefore, (unsigned long)valuesAfter]];
+    if (caught == NO)
+      [bad addObject: @"the mark's exception didn't come through: case not reached"];
+    if (valuesAfter > valuesBefore)
+      [bad addObject: [NSString stringWithFormat: @"%lu rect value(s) left retained",
+        (unsigned long)(valuesAfter - valuesBefore)]];
+    /* Afterwards the window still dims what it repaints. */
+    [a[1] setNeedsDisplay: YES];
+    [pa displayIfNeeded];
+    got = [self dlgGuardColourOf: a[1]];
+    [seen addObject: [NSString stringWithFormat: @"then a plain repaint %@", DlgRedrawHex (got)]];
+    if (!DlgRedrawNear (got, DlgRedrawDimmed (green)))
+      [bad addObject: [NSString stringWithFormat: @"after the exception a repaint gives %@", DlgRedrawHex (got)]];
+    [self dlgGuardEnd: pa];
+  }
+  if ([bad count] == 0) [self pass: @"dialog-dim-lifetime-raise" detail: [seen componentsJoinedByString: @"; "]];
+  else [self fail: @"dialog-dim-lifetime-raise" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+    [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [self dlgGuardEnd: pb];
+  GSDebugAllocationActive (wasActive);
+}
+
+- (void) checkDialogDimGuard
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1];
+  NSWindow *pa, *pb;
+  NSMutableArray *bad, *seen;
+  NSColor *got;
+  BOOL raised;
+
+#define DLGGUARD_EXPECT(what, tile, want) do { \
+    got = [self dlgGuardColourOf: (tile)]; \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+#define DLGGUARD_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: [seen componentsJoinedByString: @"; "]]; \
+    else [self fail: (ident) detail: [NSString stringWithFormat: @"%@ [seen: %@]", \
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]]; } while (0)
+
+  /* A's pass displays B: both are dimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A", a[0], DlgRedrawDimmed (blue));
+  DLGGUARD_EXPECT (@"B, drawn inside A's pass", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-nested");
+
+  /* A's pass displays B, whose pass displays A again (the same-window
+     control): A's nested call gets the plain pass, nothing loops, and
+     both windows repair their next repaints. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  a[0]->_nestTile = b[0];
+  ASSIGN (a[0]->_nestFill, blue);
+  b[0]->_nestTile = a[1];
+  ASSIGN (b[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A", a[0], DlgRedrawDimmed (green));
+  DLGGUARD_EXPECT (@"B, inside A", b[0], DlgRedrawDimmed (blue));
+  got = [self dlgGuardColourOf: a[1]];
+  [seen addObject: [NSString stringWithFormat: @"A's second tile, inside B inside A %@ (%@)", DlgRedrawHex (got),
+    DlgRedrawNear (got, DlgRedrawDimmed (green)) ? @"dimmed" : @"plain pass, not repaired"]];
+  ASSIGN (a[1]->_fill, blue);
+  [a[1] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"A's second tile, next repaint", a[1], DlgRedrawDimmed (blue));
+  ASSIGN (b[0]->_fill, green);
+  [b[0] setNeedsDisplay: YES];
+  [pb displayIfNeeded];
+  DLGGUARD_EXPECT (@"B, next repaint", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-nested-return");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+  /* Last: before the fix, the exception leaves the guard set for the
+     rest of the process. */
+  /* An exception while the dirty rects are gathered: it reaches the
+     caller, and the next repaint, in that window or another, is dimmed. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_raises = 1;
+  ASSIGN (a[0]->_fill, green);
+  [a[0] setNeedsDisplay: YES];
+  raised = NO;
+  NS_DURING
+    {
+      [pa displayIfNeeded];
+    }
+  NS_HANDLER
+    {
+      raised = [[localException name] isEqualToString: @"QuirkProbeDimTileRaise"];
+    }
+  NS_ENDHANDLER
+  [seen addObject: raised ? @"raised to the caller" : @"not raised"];
+  if (raised == NO)
+    {
+      [bad addObject: @"the exception didn't reach the caller"];
+    }
+  a[0]->_raises = 0;
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] setNeedsDisplay: YES];
+  [pa displayIfNeeded];
+  DLGGUARD_EXPECT (@"after, same window", a[0], DlgRedrawDimmed (blue));
+  ASSIGN (b[0]->_fill, green);
+  [b[0] setNeedsDisplay: YES];
+  [pb displayIfNeeded];
+  DLGGUARD_EXPECT (@"after, other window", b[0], DlgRedrawDimmed (green));
+  DLGGUARD_REPORT (@"dialog-dim-guard-exception");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+
+#undef DLGGUARD_EXPECT
+#undef DLGGUARD_REPORT
+}
+
+/* Dialog dim with direct -display (dim-flash's per-window hold) where the
+   earlier fixtures don't reach (dim-flash-impl-20261224 "not natively
+   tested"): a sibling displayed inside a sibling's draw; a window without
+   a dialog, and one with, displayed inside a dimmed window's draw; the
+   dialog ending inside a draw; an exception from -drawRect:; and the
+   parent resized while dimmed. Each reads the window's buffer right after
+   the call and after 2 ordinary cycles, and counts draws in 3 more. */
+- (NSString *) dlgNestRead: (QuirkProbeDimTile *)tile want: (NSColor *)want name: (NSString *)name
+                       bad: (NSMutableArray *)bad
+{
+  NSColor *now = [self dlgGuardColourOf: tile];
+  NSColor *later;
+  NSUInteger draws;
+
+  [self dlgSameCycles: 2];
+  later = [self dlgGuardColourOf: tile];
+  draws = tile->_draws;
+  [self dlgSameCycles: 3];
+  if (DlgRedrawNear (later, want) == NO)
+    [bad addObject: [NSString stringWithFormat: @"%@: %@ after 2 cycles, wanted %@", name, DlgRedrawHex (later), DlgRedrawHex (want)]];
+  if (tile->_draws != draws)
+    [bad addObject: [NSString stringWithFormat: @"%@: +%lu draws in 3 idle cycles", name, (unsigned long)(tile->_draws - draws)]];
+  return [NSString stringWithFormat: @"%@ %@ right after, %@ after 2 cycles (want %@), +%lu draws idle",
+    name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (want), (unsigned long)(tile->_draws - draws)];
+}
+
+- (void) checkDialogDimDirectNesting
+{
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *yellow = [NSColor colorWithCalibratedRed: 1 green: 1 blue: 0 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  QuirkProbeDimTile *a[2], *b[1], *q;
+  NSWindow *pa, *pb, *plain, *panel;
+  NSMutableArray *bad, *seen;
+  BOOL raised;
+
+#define DLGNEST_REPORT(ident) do { \
+    if ([bad count] == 0) [self pass: (ident) detail: [seen componentsJoinedByString: @"; "]]; \
+    else [self fail: (ident) detail: [NSString stringWithFormat: @"%@ [seen: %@]", \
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]]; } while (0)
+
+  /* 1. Same window: A's direct display displays its sibling B directly. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  a[0]->_nestTile = a[1];
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"A" bad: bad]];
+  [seen addObject: [self dlgNestRead: a[1] want: DlgRedrawDimmed (green) name: @"sibling B inside A" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-sibling-direct");
+  [self dlgGuardEnd: pa];
+
+  /* 2. Across windows: a dimmed window's draw displays a tile in a window
+     with no dialog (must stay plain) and one in a window with its own
+     dialog (dimmed). */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  plain = [self windowWithFrame: NSMakeRect (520, 300, 200, 120) title: @"QuirkProbe Dialog Nest Plain"];
+  q = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  q->_fill = RETAIN (red);
+  [[plain contentView] addSubview: q];
+  [plain orderFront: nil];
+  [plain display];
+  a[0]->_nestTile = q;
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, yellow);
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"A" bad: bad]];
+  [seen addObject: [self dlgNestRead: q want: yellow name: @"no-dialog window inside A" bad: bad]];
+  a[0]->_nestTile = b[0];
+  a[0]->_nestDirect = YES;
+  ASSIGN (a[0]->_nestFill, green);
+  ASSIGN (a[0]->_fill, yellow);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (yellow) name: @"A again" bad: bad]];
+  [seen addObject: [self dlgNestRead: b[0] want: DlgRedrawDimmed (green) name: @"dialog window inside A" bad: bad]];
+  /* The plain window, repainted on its own afterwards: still plain. */
+  ASSIGN (q->_fill, blue);
+  [q display];
+  [seen addObject: [self dlgNestRead: q want: blue name: @"no-dialog window afterwards" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-cross-window-direct");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+  [plain orderOut: nil];
+
+  /* 3. The dialog ends while the parent draws (direct display): the tile
+     ends up plain, a later repaint is plain, and a new dialog dims again. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  panel = DlgOwnTarget (pa);
+  a[0]->_endParent = pa;
+  a[0]->_endPanel = panel;
+  ASSIGN (a[0]->_fill, green);
+  [a[0] display];
+  [panel orderOut: nil];
+  [seen addObject: [self dlgNestRead: a[0] want: green name: @"ended inside the draw" bad: bad]];
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: blue name: @"next repaint" bad: bad]];
+  panel = [self dlgOwnPanelOver: pa at: 0 colour: [NSColor colorWithCalibratedWhite: 0.5 alpha: 1]];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([pa frame]) + 260, NSMinY ([pa frame]) + 120)];
+  DlgOwnPost (@"TRDialogWillShowNotification", pa, panel);
+  [pa display];
+  ASSIGN (a[0]->_fill, yellow);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (yellow) name: @"a new dialog" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-end-inside-draw");
+  [self dlgGuardEnd: pa];
+
+  /* 4. An exception from -drawRect: during a direct display: it reaches
+     the caller, and the next repaints, in that window and another dimmed
+     one, are dimmed and the windows go quiet (the hold was released). */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 1];
+  pb = [self dlgGuardParentAt: 40 tiles: b count: 1];
+  a[0]->_drawRaises = 1;
+  ASSIGN (a[0]->_fill, green);
+  raised = NO;
+  NS_DURING
+    {
+      [a[0] display];
+    }
+  NS_HANDLER
+    {
+      raised = [[localException name] isEqualToString: @"QuirkProbeDimTileDrawRaise"];
+    }
+  NS_ENDHANDLER
+  [seen addObject: raised ? @"raised to the caller" : @"not raised"];
+  if (raised == NO)
+    [bad addObject: @"the exception didn't reach the caller"];
+  a[0]->_drawRaises = 0;
+  ASSIGN (a[0]->_fill, blue);
+  [a[0] display];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (blue) name: @"same window after" bad: bad]];
+  ASSIGN (b[0]->_fill, yellow);
+  [b[0] display];
+  [seen addObject: [self dlgNestRead: b[0] want: DlgRedrawDimmed (yellow) name: @"other window after" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-draw-exception");
+  [self dlgGuardEnd: pa];
+  [self dlgGuardEnd: pb];
+
+  /* 5. The parent grows while dimmed: a tile pinned to the right edge,
+     moved into the new area, is dimmed, and the window goes quiet. */
+  bad = [NSMutableArray array];
+  seen = [NSMutableArray array];
+  pa = [self dlgGuardParentAt: 300 tiles: a count: 2];
+  [a[1] setAutoresizingMask: NSViewMinXMargin];
+  ASSIGN (a[1]->_fill, green);
+  [pa setFrame: NSMakeRect (NSMinX ([pa frame]), NSMinY ([pa frame]), NSWidth ([pa frame]) + 120, NSHeight ([pa frame]))
+       display: YES];
+  [seen addObject: [NSString stringWithFormat: @"tile moved to x %g", NSMinX ([a[1] frame])]];
+  [seen addObject: [self dlgNestRead: a[1] want: DlgRedrawDimmed (green) name: @"pinned tile after the resize" bad: bad]];
+  [seen addObject: [self dlgNestRead: a[0] want: DlgRedrawDimmed (red) name: @"left tile after the resize" bad: bad]];
+  DLGNEST_REPORT (@"dialog-dim-nest-resize");
+  [self dlgGuardEnd: pa];
+#undef DLGNEST_REPORT
+}
+
+/* A dialog's panel that moves or grows after it's shown (TRDialog refits
+   its content): the shadow must follow it, and its corners must show the
+   window as it is under its new place. The panel's frame changes when the
+   window server says it moved, so the run loop turns (ordinary cycles,
+   nothing dirtied) before anything is read. */
+- (void) checkDialogDimPanelMoved
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Moved"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (240, 120, 140, 120)]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint oldEdge, cornerAtNew;
+  NSColor *edgeBefore, *edgeAfter, *plainDim, *corner, *under;
+  NSImage *pattern;
+  NSBitmapImageRep *rep;
+  NSMutableArray *stale = [NSMutableArray array];
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  panel = [self dlgOwnPanelOver: parent at: 20 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 110)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  /* Just below the panel's old bottom edge, in its shadow. */
+  oldEdge = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 60, NSMinY ([panel frame]) - 4)] fromView: nil];
+  edgeBefore = DlgRedrawRead (parent, oldEdge);
+  plainDim = DlgRedrawRead (parent, [frameView convertPoint: NSMakePoint (20, 20) fromView: [parent contentView]]);
+
+  /* Over the red tile now, as a refit or a move would put it. */
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 250, NSMinY ([parent frame]) + 140)];
+  [self dlgSameCycles: 2];
+  [parent displayIfNeeded];
+  edgeAfter = DlgRedrawRead (parent, oldEdge);
+  if (DlgRedrawNear (edgeAfter, edgeBefore) && DlgRedrawNear (edgeAfter, plainDim) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"shadow left at the old place (%@, plain dim %@)",
+        DlgRedrawHex (edgeAfter), DlgRedrawHex (plainDim)]];
+    }
+  /* The corner: what the panel shows there against what the window has
+     under it now. */
+  pattern = [[panel backgroundColor] patternImage];
+  rep = (pattern != nil) ? (NSBitmapImageRep *)[[pattern representations] objectAtIndex: 0] : nil;
+  cornerAtNew = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 1, NSMaxY ([panel frame]) - 2)] fromView: nil];
+  under = DlgRedrawRead (parent, cornerAtNew);
+  corner = ([rep isKindOfClass: [NSBitmapImageRep class]]) ? [rep colorAtX: 1 y: 1] : nil;
+  if (corner != nil && DlgRedrawNear (corner, under) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"corner shows %@, the window has %@ there now",
+        DlgRedrawHex (corner), DlgRedrawHex (under)]];
+    }
+  /* Grown, as a refit makes it: the corners are read again, at the new
+     size. */
+  [panel setFrame: NSMakeRect (NSMinX ([panel frame]) - 20, NSMinY ([panel frame]) - 30,
+                               NSWidth ([panel frame]) + 20, NSHeight ([panel frame]) + 30)
+          display: YES];
+  [self dlgSameCycles: 2];
+  pattern = [[panel backgroundColor] patternImage];
+  if (pattern == nil || NSEqualSizes ([pattern size], [panel frame].size) == NO)
+    {
+      [stale addObject: [NSString stringWithFormat: @"after growing to %@ the corners are from a %@ read",
+        NSStringFromSize ([panel frame].size), pattern != nil ? NSStringFromSize ([pattern size]) : @"no"]];
+    }
+  if ([stale count] > 0)
+    [self fail: @"dialog-dim-panel-moved" detail: [stale componentsJoinedByString: @"; "]];
+  else
+    [self pass: @"dialog-dim-panel-moved" detail: [NSString stringWithFormat:
+      @"shadow and corners follow the panel (old edge %@ → %@, plain dim %@; corner %@ over %@)",
+      DlgRedrawHex (edgeBefore), DlgRedrawHex (edgeAfter), DlgRedrawHex (plainDim),
+      DlgRedrawHex (corner), DlgRedrawHex (under)]];
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
+/* Overnight #653: the dim's remaining cases. Each reads the window's
+   buffer as it is (DlgRedrawRead), never re-rendered. */
+
+/* What a dialog panel's top-left corner shows (its pattern, read at 1,1)
+   against what the parent's buffer holds under that point now. */
+- (NSString *) dlgCornerOf: (NSPanel *)panel over: (NSWindow *)parent stale: (BOOL *)stale
+{
+  NSView *frameView = [[parent contentView] superview];
+  NSColor *background = [panel backgroundColor];
+  /* A plain colour raises on -patternImage: no read-back at all. */
+  NSImage *pattern = [[background colorSpaceName] isEqualToString: NSPatternColorSpace] ? [background patternImage] : nil;
+  NSBitmapImageRep *rep = (pattern != nil) ? (NSBitmapImageRep *)[[pattern representations] objectAtIndex: 0] : nil;
+  NSPoint at = [frameView convertPoint: [parent convertScreenToBase:
+    NSMakePoint (NSMinX ([panel frame]) + 1, NSMaxY ([panel frame]) - 2)] fromView: nil];
+  NSColor *under = DlgRedrawRead (parent, at);
+  NSColor *corner = [rep isKindOfClass: [NSBitmapImageRep class]] ? [rep colorAtX: 1 y: 1] : nil;
+
+  *stale = (corner == nil || DlgRedrawNear (corner, under) == NO);
+  if (pattern == nil)
+    return [NSString stringWithFormat: @"no read-back (plain %@) over %@", DlgRedrawHex (background), DlgRedrawHex (under)];
+  return [NSString stringWithFormat: @"corner %@ over %@", DlgRedrawHex (corner), DlgRedrawHex (under)];
+}
+
+/* Nested coordinates and clipping: a tile in an offset container, and a
+   tile as a scroll view's document, scrolled, marked past its clip. */
+- (void) checkDialogDimNestedClipped
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 420, 280) title: @"QuirkProbe Dialog Nested"];
+  NSView *frameView, *outer, *inner;
+  NSScrollView *scroll;
+  QuirkProbeDimTile *nested, *doc;
+  NSPanel *panel;
+  NSPoint atNested, atDoc, atPlain;
+  NSColor *plain, *got;
+  NSUInteger docDraws;
+
+#define DLGGAP_EXPECT(what, point, want) do { \
+    got = DlgRedrawRead (parent, (point)); \
+    [seen addObject: [NSString stringWithFormat: @"%@ %@", (what), DlgRedrawHex (got)]]; \
+    if (!DlgRedrawNear (got, (want))) \
+      [bad addObject: [NSString stringWithFormat: @"%@: %@, wanted %@", (what), DlgRedrawHex (got), DlgRedrawHex (want)]]; \
+  } while (0)
+
+  outer = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (15, 15, 250, 200)]);
+  inner = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (20, 25, 200, 150)]);
+  nested = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (130, 90, 50, 40)]);
+  nested->_fill = RETAIN (red);
+  [inner addSubview: nested];
+  [outer addSubview: inner];
+  [[parent contentView] addSubview: outer];
+  scroll = AUTORELEASE ([[NSScrollView alloc] initWithFrame: NSMakeRect (10, 10, 110, 90)]);
+  [scroll setHasVerticalScroller: NO];
+  [scroll setHasHorizontalScroller: NO];
+  doc = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (0, 0, 400, 400)]);
+  doc->_fill = RETAIN (red);
+  [scroll setDocumentView: doc];
+  [[scroll contentView] scrollToPoint: NSMakePoint (100, 100)];
+  [scroll reflectScrolledClipView: [scroll contentView]];
+  [inner addSubview: scroll];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atNested = [frameView convertPoint: NSMakePoint (25, 20) fromView: nested];
+  atDoc = [frameView convertPoint: NSMakePoint (NSMidX ([[scroll contentView] bounds]), NSMidY ([[scroll contentView] bounds]))
+                         fromView: [scroll contentView]];
+  atPlain = [frameView convertPoint: NSMakePoint (5, 5) fromView: [parent contentView]];
+  plain = DlgRedrawRead (parent, atPlain);
+
+  panel = [self dlgOwnPanelOver: parent at: 280 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 290, NSMinY ([parent frame]) + 170)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  DLGGAP_EXPECT (@"shown, nested", atNested, DlgRedrawDimmed (red));
+  DLGGAP_EXPECT (@"shown, document", atDoc, DlgRedrawDimmed (red));
+
+  ASSIGN (nested->_fill, green);
+  [nested setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"nested repainted", atNested, DlgRedrawDimmed (green));
+
+  /* Marked whole: most of it is outside the clip. */
+  docDraws = doc->_draws;
+  ASSIGN (doc->_fill, green);
+  [doc setNeedsDisplayInRect: [doc bounds]];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"document marked past its clip", atDoc, DlgRedrawDimmed (green));
+  DLGGAP_EXPECT (@"plain after the document", atPlain, DlgRedrawDimmed (plain));
+  if (doc->_draws == docDraws)
+    [bad addObject: @"the document never redrew: the step says nothing"];
+
+  /* Scrolled: the clip view copies what is already dimmed and marks the
+     strip it exposes. */
+  ASSIGN (doc->_fill, blue);
+  [[scroll contentView] scrollToPoint: NSMakePoint (130, 130)];
+  [scroll reflectScrolledClipView: [scroll contentView]];
+  [parent displayIfNeeded];
+  {
+    NSPoint atStrip = [frameView convertPoint: NSMakePoint (NSMaxX ([[scroll contentView] bounds]) - 3,
+                                                            NSMidY ([[scroll contentView] bounds]))
+                                     fromView: [scroll contentView]];
+    NSPoint atCopied = [frameView convertPoint: NSMakePoint (NSMinX ([[scroll contentView] bounds]) + 3,
+                                                             NSMinY ([[scroll contentView] bounds]) + 3)
+                                      fromView: [scroll contentView]];
+    NSColor *copied = DlgRedrawRead (parent, atCopied);
+
+    DLGGAP_EXPECT (@"scrolled, exposed strip", atStrip, DlgRedrawDimmed (blue));
+    [seen addObject: [NSString stringWithFormat: @"scrolled, copied corner %@", DlgRedrawHex (copied)]];
+    if (DlgRedrawNear (copied, DlgRedrawDimmed (green)) == NO && DlgRedrawNear (copied, DlgRedrawDimmed (blue)) == NO)
+      [bad addObject: [NSString stringWithFormat: @"scrolled, copied corner %@: neither dimmed green nor dimmed blue",
+        DlgRedrawHex (copied)]];
+  }
+  DLGGAP_EXPECT (@"plain after the scroll", atPlain, DlgRedrawDimmed (plain));
+
+  DlgOwnPost (didEnd, parent, panel);
+  [parent displayIfNeeded];
+  ASSIGN (nested->_fill, blue);
+  [nested setNeedsDisplay: YES];
+  [parent displayIfNeeded];
+  DLGGAP_EXPECT (@"ended, nested", atNested, blue);
+  DLGGAP_EXPECT (@"ended, plain", atPlain, plain);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-nested-clipped" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-nested-clipped" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
+/* Paths around -[NSWindow displayIfNeeded]: a view's own -display, its
+   -displayRect:, and the frame view's -displayIfNeeded (as orderWindow:
+   calls it). Each read right after, and again after two ordinary cycles
+   with nothing dirtied (does it recover on its own?). */
+- (void) checkDialogDimDirectDisplay
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSArray *fills = [NSArray arrayWithObjects:
+    [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1],
+    [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1],
+    [NSColor colorWithCalibratedRed: 1 green: 1 blue: 0 alpha: 1], nil];
+  NSArray *names = [NSArray arrayWithObjects: @"view -display", @"view -displayRect:", @"frame view -displayIfNeeded", nil];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Direct"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint atTile;
+  NSUInteger i, draws;
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atTile = [frameView convertPoint: NSMakePoint (40, 30) fromView: tile];
+  panel = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+
+  for (i = 0; i < [fills count]; i++)
+    {
+      NSColor *fill = [fills objectAtIndex: i];
+      NSString *name = [names objectAtIndex: i];
+      NSColor *now, *later;
+
+      ASSIGN (tile->_fill, fill);
+      if (i == 0)
+        [tile display];
+      else if (i == 1)
+        [tile displayRect: [tile bounds]];
+      else
+        {
+          [tile setNeedsDisplay: YES];
+          [frameView displayIfNeeded];
+        }
+      now = DlgRedrawRead (parent, atTile);
+      [self dlgSameCycles: 2];
+      later = DlgRedrawRead (parent, atTile);
+      draws = tile->_draws;
+      [self dlgSameCycles: 3];
+      [seen addObject: [NSString stringWithFormat: @"%@: right after %@, after 2 cycles %@ (dimmed is %@), then +%lu draws in 3 cycles",
+        name, DlgRedrawHex (now), DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill)),
+        (unsigned long)(tile->_draws - draws)]];
+      if (tile->_draws != draws)
+        [bad addObject: [NSString stringWithFormat: @"%@: not quiet, +%lu draws in 3 cycles with nothing dirtied",
+          name, (unsigned long)(tile->_draws - draws)]];
+      if (DlgRedrawNear (later, DlgRedrawDimmed (fill)) == NO)
+        [bad addObject: [NSString stringWithFormat: @"%@: still %@ after 2 cycles, wanted %@",
+          name, DlgRedrawHex (later), DlgRedrawHex (DlgRedrawDimmed (fill))]];
+    }
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-direct-display" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-direct-display" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+}
+
+/* The corners of a panel when what is under its corner changes without a
+   move: (a) a repaint under it, one dialog; (b) the parent grows while two
+   dialogs are up, then the top one ends (the lower one's corners must
+   show the grown window: #2381 P1). (c) is (b) with one dialog, the
+   control that the resize alone is handled. */
+- (void) checkDialogDimCornersFollowContent
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  int run;
+
+  for (run = 0; run < 3; run++)
+    {
+      NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 200, 400, 260) title: @"QuirkProbe Dialog Corners"];
+      QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSZeroRect]);
+      NSPanel *a, *b = nil;
+      NSPoint corner;
+      NSString *what;
+      BOOL stale;
+      CGFloat grow = 60;
+
+      [parent orderFront: nil];
+      [parent display];
+      a = [self dlgOwnPanelOver: parent at: 30 colour: grey];
+      [a setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 80)];
+      /* A's top-left corner in the content view. */
+      corner = [[parent contentView] convertPoint: [parent convertScreenToBase:
+        NSMakePoint (NSMinX ([a frame]) + 1, NSMaxY ([a frame]) - 2)] fromView: nil];
+      if (run == 0)
+        {
+          /* Under the corner from the start. */
+          [tile setFrame: NSMakeRect (corner.x - 10, corner.y - 10, 20, 20)];
+          tile->_fill = RETAIN (red);
+        }
+      else
+        {
+          /* Kept to the top: below the corner now, under it once the
+             window is taller by `grow`. */
+          [tile setFrame: NSMakeRect (corner.x - 10, corner.y - grow - 10, 20, 20)];
+          [tile setAutoresizingMask: NSViewMinYMargin];
+          tile->_fill = RETAIN (red);
+        }
+      [[parent contentView] addSubview: tile];
+      [parent display];
+      DlgOwnPost (willShow, parent, a);
+      if (run == 1)
+        {
+          b = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+          [b setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 250, NSMinY ([parent frame]) + 60)];
+          DlgOwnPost (willShow, parent, b);
+        }
+      [parent display];
+      if (run == 0)
+        {
+          ASSIGN (tile->_fill, green);
+          [tile setNeedsDisplay: YES];
+          [parent displayIfNeeded];
+          [self dlgSameCycles: 2];
+          what = [self dlgCornerOf: a over: parent stale: &stale];
+          [seen addObject: [NSString stringWithFormat: @"repaint under the corner: %@", what]];
+          if (stale)
+            [bad addObject: [NSString stringWithFormat: @"repaint under the corner: %@", what]];
+        }
+      else
+        {
+          NSRect f = [parent frame];
+
+          [parent setFrame: NSMakeRect (NSMinX (f), NSMinY (f), NSWidth (f), NSHeight (f) + grow) display: YES];
+          [self dlgSameCycles: 2];
+          [parent displayIfNeeded];
+          if (b != nil)
+            {
+              DlgOwnPost (didEnd, parent, b);
+              [b orderOut: nil];
+              [self dlgSameCycles: 2];
+              [parent displayIfNeeded];
+            }
+          what = [self dlgCornerOf: a over: parent stale: &stale];
+          [seen addObject: [NSString stringWithFormat: @"%@: %@",
+            run == 1 ? @"grown with two up, top ended" : @"grown with one up (control)", what]];
+          if (stale)
+            [bad addObject: [NSString stringWithFormat: @"%@: %@",
+              run == 1 ? @"grown with two up, top ended" : @"grown with one up (control)", what]];
+        }
+      DlgOwnPost (didEnd, parent, a);
+      [a orderOut: nil];
+      [parent orderOut: nil];
+    }
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-corners-follow-content" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-corners-follow-content" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+}
+
+/* #2392 R1: a dialog up, then the colour scheme switched live (the
+   probe's own GSettings keyfile, as GNOME would): the panel's corners
+   must show the dimmed window in the new scheme. The scheme is put back
+   after. */
+static BOOL QuirkProbeSettingsChanged = NO;
+
+- (void) noteDesktopSettingsChanged: (NSNotification *)notification
+{
+  QuirkProbeSettingsChanged = YES;
+}
+
+static NSString *
+QuirkProbeGSettings (NSArray *arguments)
+{
+  NSTask *task = AUTORELEASE ([[NSTask alloc] init]);
+  NSPipe *pipe = [NSPipe pipe];
+  NSData *data;
+
+  [task setLaunchPath: @"/usr/bin/gsettings"];
+  [task setArguments: arguments];
+  [task setStandardOutput: pipe];
+  NS_DURING
+    [task launch];
+  NS_HANDLER
+    return nil;
+  NS_ENDHANDLER
+  data = [[pipe fileHandleForReading] readDataToEndOfFile];
+  [task waitUntilExit];
+  if ([task terminationStatus] != 0)
+    return nil;
+  return AUTORELEASE ([[NSString alloc] initWithData: data encoding: NSUTF8StringEncoding]);
+}
+
+/* Sets the scheme and waits for the theme to take it (at most 5 s). */
+- (BOOL) dlgSetScheme: (NSString *)scheme
+{
+  NSDate *limit = [NSDate dateWithTimeIntervalSinceNow: 5.0];
+
+  QuirkProbeSettingsChanged = NO;
+  if (QuirkProbeGSettings ([NSArray arrayWithObjects: @"set", @"org.gnome.desktop.interface",
+                                    @"color-scheme", scheme, nil]) == nil)
+    return NO;
+  while (QuirkProbeSettingsChanged == NO && [limit timeIntervalSinceNow] > 0)
+    {
+      [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+                               beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+    }
+  return QuirkProbeSettingsChanged;
+}
+
+- (void) checkDialogDimSchemeSwitch
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSString *before = [QuirkProbeGSettings ([NSArray arrayWithObjects: @"get", @"org.gnome.desktop.interface",
+                                                    @"color-scheme", nil])
+    stringByTrimmingCharactersInSet: [NSCharacterSet characterSetWithCharactersInString: @"'\n "]];
+  NSString *other;
+  NSWindow *parent;
+  NSPanel *panel;
+  NSView *frameView;
+  NSPoint inside;
+  NSColor *underBefore, *underAfter;
+  NSString *what1, *what2;
+  BOOL stale1, stale2, switched;
+
+  if (before == nil)
+    {
+      [self skip: @"dialog-dim-scheme-switch" detail: @"gsettings not usable here"];
+      return;
+    }
+  other = [before isEqualToString: @"prefer-dark"] ? @"default" : @"prefer-dark";
+  [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(noteDesktopSettingsChanged:)
+                                               name: @"GnomeThemeDesktopSettingsDidChangeNotification" object: nil];
+  parent = [self windowWithFrame: NSMakeRect (80, 220, 400, 260) title: @"QuirkProbe Dialog Scheme"];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  panel = [self dlgOwnPanelOver: parent at: 30 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 30, NSMinY ([parent frame]) + 80)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  /* Clear of the panel, for the window's own dimmed colour. */
+  inside = [frameView convertPoint: NSMakePoint (NSMaxX ([[parent contentView] bounds]) - 10, 10)
+                          fromView: [parent contentView]];
+  underBefore = DlgRedrawRead (parent, inside);
+  what1 = [self dlgCornerOf: panel over: parent stale: &stale1];
+
+  switched = [self dlgSetScheme: other];
+  [self dlgSameCycles: 2];
+  [parent displayIfNeeded];
+  underAfter = DlgRedrawRead (parent, inside);
+  what2 = [self dlgCornerOf: panel over: parent stale: &stale2];
+
+  DlgOwnPost (didEnd, parent, panel);
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+  [self dlgSetScheme: before];
+  [self dlgSameCycles: 1];
+  [[NSNotificationCenter defaultCenter] removeObserver: self
+                                                  name: @"GnomeThemeDesktopSettingsDidChangeNotification" object: nil];
+  {
+    NSString *detail = [NSString stringWithFormat: @"%@ -> %@: window %@ -> %@; before: %@; after: %@",
+      before, other, DlgRedrawHex (underBefore), DlgRedrawHex (underAfter), what1, what2];
+
+    if (switched == NO || DlgRedrawNear (underBefore, underAfter))
+      [self skip: @"dialog-dim-scheme-switch" detail: [@"no live change seen; " stringByAppendingString: detail]];
+    else if (stale1 || stale2)
+      [self fail: @"dialog-dim-scheme-switch" detail: detail];
+    else
+      [self pass: @"dialog-dim-scheme-switch" detail: detail];
+  }
+}
+
+/* The theme switched away with a dim up, then back: the overlay goes with
+   it, the panel's own colour comes back, a repaint is plain, and nothing
+   is widened or dimmed after. Last in its run: it changes the theme. */
+- (void) checkDialogDimThemeTeardown
+{
+  NSString *willShow = @"TRDialogWillShowNotification";
+  NSString *didEnd = @"TRDialogDidEndNotification";
+  NSColor *red = [NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1];
+  NSColor *green = [NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1];
+  NSColor *blue = [NSColor colorWithCalibratedRed: 0 green: 0 blue: 1 alpha: 1];
+  NSColor *grey = [NSColor colorWithCalibratedWhite: 0.5 alpha: 1];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSMutableArray *seen = [NSMutableArray array];
+  NSWindow *parent = [self windowWithFrame: NSMakeRect (80, 260, 400, 260) title: @"QuirkProbe Dialog Teardown"];
+  QuirkProbeDimTile *tile = AUTORELEASE ([[QuirkProbeDimTile alloc] initWithFrame: NSMakeRect (20, 20, 80, 60)]);
+  GSTheme *adwaita = RETAIN ([GSTheme theme]);
+  NSView *frameView;
+  NSPanel *panel;
+  NSPoint atTile;
+  NSColor *got;
+
+  tile->_fill = RETAIN (red);
+  [[parent contentView] addSubview: tile];
+  [parent orderFront: nil];
+  [parent display];
+  frameView = [[parent contentView] superview];
+  atTile = [frameView convertPoint: NSMakePoint (40, 30) fromView: tile];
+  panel = [self dlgOwnPanelOver: parent at: 250 colour: grey];
+  [panel setFrameOrigin: NSMakePoint (NSMinX ([parent frame]) + 260, NSMinY ([parent frame]) + 150)];
+  DlgOwnPost (willShow, parent, panel);
+  [parent display];
+  [seen addObject: [NSString stringWithFormat: @"up: overlays %lu, panel pattern %@",
+    (unsigned long)DlgOwnOverlays (parent), [[panel backgroundColor] patternImage] != nil ? @"yes" : @"no"]];
+
+  NS_DURING
+    {
+      [GSTheme setTheme: nil];
+      [self dlgSameCycles: 1];
+      [seen addObject: [NSString stringWithFormat: @"theme off: overlays %lu, panel colour %@",
+        (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex ([panel backgroundColor])]];
+      if (DlgOwnOverlays (parent) != 0)
+        [bad addObject: @"theme off: overlay left"];
+      if (DlgRedrawNear ([panel backgroundColor], grey) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme off: panel colour %@, not its own %@",
+          DlgRedrawHex ([panel backgroundColor]), DlgRedrawHex (grey)]];
+      ASSIGN (tile->_fill, green);
+      [tile setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      got = DlgRedrawRead (parent, atTile);
+      [seen addObject: [NSString stringWithFormat: @"theme off, repaint %@", DlgRedrawHex (got)]];
+      if (DlgRedrawNear (got, green) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme off, repaint %@, wanted plain %@",
+          DlgRedrawHex (got), DlgRedrawHex (green)]];
+      [GSTheme setTheme: adwaita];
+      [self dlgSameCycles: 1];
+      ASSIGN (tile->_fill, blue);
+      [tile setNeedsDisplay: YES];
+      [parent displayIfNeeded];
+      got = DlgRedrawRead (parent, atTile);
+      [seen addObject: [NSString stringWithFormat: @"theme back, overlays %lu, repaint %@",
+        (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex (got)]];
+      if (DlgOwnOverlays (parent) != 0 || DlgRedrawNear (got, blue) == NO)
+        [bad addObject: [NSString stringWithFormat: @"theme back: overlays %lu, repaint %@, wanted none and plain %@",
+          (unsigned long)DlgOwnOverlays (parent), DlgRedrawHex (got), DlgRedrawHex (blue)]];
+      /* The dialog's end, long after: nothing to give back twice. */
+      DlgOwnPost (didEnd, parent, panel);
+      [parent displayIfNeeded];
+      if (DlgRedrawNear ([panel backgroundColor], grey) == NO)
+        [bad addObject: [NSString stringWithFormat: @"late DidEnd: panel colour %@", DlgRedrawHex ([panel backgroundColor])]];
+    }
+  NS_HANDLER
+    {
+      [bad addObject: [NSString stringWithFormat: @"raised %@: %@", [localException name], [localException reason]]];
+    }
+  NS_ENDHANDLER
+  if ([GSTheme theme] != adwaita)
+    [GSTheme setTheme: adwaita];
+  RELEASE (adwaita);
+
+  if ([bad count] == 0)
+    [self pass: @"dialog-dim-theme-teardown" detail: [seen componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"dialog-dim-theme-teardown" detail: [NSString stringWithFormat: @"%@ [seen: %@]",
+      [bad componentsJoinedByString: @"; "], [seen componentsJoinedByString: @"; "]]];
+  [panel orderOut: nil];
+  [parent orderOut: nil];
+#undef DLGGAP_EXPECT
 }
 
 - (void) pass: (NSString *)ident detail: (NSString *)detail
@@ -1795,16 +3948,23 @@ QuirkProbeIsRed (NSUInteger red, NSUInteger green, NSUInteger blue)
   return red > 180 && green < 80 && blue < 80;
 }
 
-/* A glyph's antialiased strokes on a control's fill. */
+/* A glyph's antialiased strokes on a control's fill: dark ones in the
+   light palette, light ones in the dark (above a high-contrast border, the
+   background halfway to the text). */
 static BOOL
 QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
 {
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      return (red + green + blue) > 480;
+    }
   return (red + green + blue) < 600;
 }
 
 /* Glyph ink in each half of a stepper, from the theme's own button rects
    (as NSStepperCell hit-tests them), in the render's top-left pixels. */
 - (void) measureStepper: (NSStepper *)stepper up: (QuirkProbeInk *)up down: (QuirkProbeInk *)down
+          dimmedUp: (QuirkProbeInk *)dimUp
 {
   GSTheme *theme = [GSTheme theme];
   NSRect bounds = [stepper bounds];
@@ -1817,8 +3977,23 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
       upRect.origin.y = NSHeight (bounds) - NSMaxY (upRect);
       downRect.origin.y = NSHeight (bounds) - NSMaxY (downRect);
     }
+  /* The middle of each half, where the glyph is: high contrast outlines
+     the halves and rounds their outer corners in the foreground at 50%,
+     dark enough to count as glyph ink. */
+  upRect = NSInsetRect (upRect, floor (NSWidth (upRect) * 0.21), floor (NSHeight (upRect) * 0.17));
+  downRect = NSInsetRect (downRect, floor (NSWidth (downRect) * 0.21), floor (NSHeight (downRect) * 0.17));
   *up = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, upRect);
   *down = QuirkProbeMeasureIn (rep, QuirkProbeIsGlyphInk, downRect);
+  if (dimUp != NULL)
+    {
+      NSUInteger fill[3];
+
+      /* Lighter than the half's own fill, at the measured area's corner. */
+      QuirkProbeRingPixel (rep, (NSInteger)NSMinX (upRect), (NSInteger)NSMinY (upRect), fill);
+      QuirkProbeInkBackground = fill[0] + fill[1] + fill[2];
+      *dimUp = QuirkProbeMeasureIn (rep, QuirkProbeIsLighterInk, upRect);
+      QuirkProbeInkBackground = 750;
+    }
 }
 
 - (void) checkSteppers
@@ -1827,13 +4002,13 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   NSRect bounds = [_tallStepper bounds];
   NSRect upRect = [theme stepperUpButtonRectWithFrame: bounds];
   NSRect downRect = [theme stepperDownButtonRectWithFrame: bounds];
-  QuirkProbeInk up, down;
+  QuirkProbeInk up, down, dimUp;
   NSString *detail;
   CGFloat middle = NSWidth (bounds) / 2.0;
 
   /* A Cocoa-sized stepper: an up half above a down half, each with a glyph
      in the middle. */
-  [self measureStepper: _tallStepper up: &up down: &down];
+  [self measureStepper: _tallStepper up: &up down: &down dimmedUp: NULL];
   detail = [NSString stringWithFormat: @"%gx%g: up half %@ (ink %ldx%ld at x %ld), down half %@ (ink %ldx%ld at x %ld)",
     NSWidth (bounds), NSHeight (bounds), NSStringFromRect (upRect),
     (long)up.width, (long)up.height, (long)up.minX, NSStringFromRect (downRect),
@@ -1865,10 +4040,22 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
     }
 
   /* At its maximum, the up half is dimmed, as GTK's spin button. */
-  [self measureStepper: _maxedStepper up: &up down: &down];
+  [self measureStepper: _maxedStepper up: &up down: &down dimmedUp: &dimUp];
   detail = [NSString stringWithFormat: @"at the maximum: darkest up glyph pixel %lu, down %lu (r+g+b)",
     (unsigned long)up.darkest, (unsigned long)down.darkest];
-  if (down.count > 0 && (up.count == 0 || up.darkest > down.darkest + 100))
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: lightest up %lu, down %lu; dimmed up glyph %ldx%ld, lightest %lu",
+        (unsigned long)up.lightest, (unsigned long)down.lightest,
+        (long)dimUp.width, (long)dimUp.height, (unsigned long)dimUp.lightest];
+    }
+  /* In the dark palette the dimmed + must still be drawn: something
+     lighter than the fill, the size of the + above. */
+  if (down.count > 0
+      && (QuirkProbeUsesDarkPalette ()
+          ? ((up.count == 0 || up.lightest + 100 < down.lightest) && dimUp.count > 0 && dimUp.height >= 6
+             && dimUp.lightest + 100 < down.lightest)
+          : (up.count == 0 || up.darkest > down.darkest + 100)))
     {
       [self pass: @"stepper-dims-at-limit" detail: detail];
     }
@@ -1881,7 +4068,7 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   bounds = [_wideStepper bounds];
   upRect = [theme stepperUpButtonRectWithFrame: bounds];
   downRect = [theme stepperDownButtonRectWithFrame: bounds];
-  [self measureStepper: _wideStepper up: &up down: &down];
+  [self measureStepper: _wideStepper up: &up down: &down dimmedUp: NULL];
   detail = [NSString stringWithFormat: @"%gx%g: up %@ (ink %ldx%ld), down %@ (ink %ldx%ld)",
     NSWidth (bounds), NSHeight (bounds), NSStringFromRect (upRect), (long)up.width, (long)up.height,
     NSStringFromRect (downRect), (long)down.width, (long)down.height];
@@ -1917,7 +4104,12 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
     @"darkest pixel left of it %lu",
     (long)swatch.width, (long)swatch.height, (long)swatch.minX, (long)swatch.minY,
     NSWidth (bounds), NSHeight (bounds), (unsigned long)corner.count, (unsigned long)edge.darkest];
-  if (swatch.minX >= 4 && swatch.minY >= 3 && corner.count < 4 && edge.darkest > 450)
+  /* No dark bevel left of the swatch: nothing near black in the light
+     palette; in the dark one, nothing much darker than the window. */
+  if (swatch.minX >= 4 && swatch.minY >= 3 && corner.count < 4
+      && (QuirkProbeUsesDarkPalette ()
+          ? (NSInteger)edge.darkest > QuirkProbeWindowBackgroundSum () - 40
+          : edge.darkest > 450))
     {
       [self pass: @"colorwell-adwaita" detail: detail];
     }
@@ -1963,6 +4155,25 @@ QuirkProbeIsGlyphInk (NSUInteger red, NSUInteger green, NSUInteger blue)
   [window orderOut: nil];
   detail = [NSString stringWithFormat: @"red: %@ just outside, button %@; white: %@ at its edge, %@ inside",
     QuirkProbeHex (outside), QuirkProbeHex (button), QuirkProbeHex (ring), QuirkProbeHex (inside)];
+  /* In the dark style libadwaita's ring is its light foreground at 10%,
+     so on white it's white (1.7.6: colorswatch.light > overlay, inset 1px
+     of --view-fg-color at 10%): there the white swatch must instead stand
+     out from the button round it. */
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      NSUInteger beside[3];
+      long apart;
+
+      QuirkProbePixelAt (rep, MAX (0, swatch.minX - 3), midY, beside);
+      apart = (long)inside[0] - (long)beside[0];
+      detail = [detail stringByAppendingFormat: @"; dark: ring the foreground at 10%% (white on white, as libadwaita's), "
+        @"white %ld above the button %@ beside it", apart, QuirkProbeHex (beside)];
+      if (swatch.count > 0 && redStep <= 6 && whiteStep >= 0 && whiteStep <= 4 && apart >= 100)
+        [self pass: @"colorwell-swatch-edge" detail: detail];
+      else
+        [self fail: @"colorwell-swatch-edge" detail: detail];
+      return;
+    }
   if (swatch.count > 0 && redStep <= 6 && whiteStep >= 5 && whiteStep <= 40)
     {
       [self pass: @"colorwell-swatch-edge" detail: detail];
@@ -2253,11 +4464,18 @@ QuirkProbeIsWhiteText (NSUInteger red, NSUInteger green, NSUInteger blue)
   dark = QuirkProbeMeasureIn (rep, QuirkProbeIsDarkFill, middle);
   white = QuirkProbeMeasureIn (rep, QuirkProbeIsWhiteText, middle);
   rep = QuirkProbeRender (plain);
-  plainDark = QuirkProbeMeasureIn (rep, QuirkProbeIsDarkFill,
+  /* The plain field isn't painted the custom colour: in the light
+     palette not dark at all; in the dark one (where fields are dark) not
+     darkGray. */
+  plainDark = QuirkProbeMeasureIn (rep, QuirkProbeUsesDarkPalette () ? QuirkProbeIsDarkGray : QuirkProbeIsDarkFill,
                                    NSMakeRect (10, 6, [rep pixelsWide] - 20, [rep pixelsHigh] - 12));
   detail = [NSString stringWithFormat: @"custom: %lu dark and %lu white pixels of %ld; plain: %lu dark",
                      (unsigned long)dark.count, (unsigned long)white.count,
                      (long)(NSWidth (middle) * NSHeight (middle)), (unsigned long)plainDark.count];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingString: @" (dark: plain counts darkGray pixels)"];
+    }
   if (dark.count > NSWidth (middle) * NSHeight (middle) / 2 && white.count > 20
     && plainDark.count < NSWidth (middle) * NSHeight (middle) / 4)
     {
@@ -4335,9 +6553,16 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   detail = [NSString stringWithFormat: @"header text starts at %ldpt, rows at %ldpt; darkest header %lu, rows %lu",
     (long)headerInk.minX, (long)rowInk.minX,
     (unsigned long)headerInk.darkest, (unsigned long)rowInk.darkest];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: lightest header %lu, rows %lu",
+        (unsigned long)headerInk.lightest, (unsigned long)rowInk.lightest];
+    }
   if (headerInk.count > 0 && rowInk.count > 0
     && ABS (headerInk.minX - rowInk.minX) <= 2
-    && headerInk.darkest >= rowInk.darkest + 120)
+    && (QuirkProbeUsesDarkPalette ()
+        ? headerInk.lightest + 120 <= rowInk.lightest
+        : headerInk.darkest >= rowInk.darkest + 120))
     {
       [self pass: @"table-header" detail: detail];
     }
@@ -4403,8 +6628,281 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
     }
 }
 
+/* A control for toolbar-edges-light in every style (overnight #653,
+   15833): toolbar-edges-light counts "dark" pixels, which a dark window
+   is all of. This doesn't change it. It asks whether a detector that
+   measures from the column's own background could catch GSTheme's
+   fallback border (its -toolbarBorderColor with no theme colour:
+   darkGrayColor) without also catching what the theme draws itself:
+   the largest distance of the theme's own column from its background
+   against the fallback's. Pass: they are at least 30 apart, or, where a
+   distance can't tell them apart (high-contrast dark, whose own 1px
+   outline is further from the background than darkGray), no pixel of
+   the column is darkGray's colour (within 12 on each channel) and the
+   theme's toolbarBorderColor isn't either: a colour match then serves. */
+- (void) checkToolbarEdgeFallbackControl
+{
+  NSView *frameView = [[_toolbarWindow contentView] superview];
+  NSView *toolbarView = QuirkProbeFindViewOfClass (frameView, NSClassFromString (@"GSToolbarView"));
+  NSBitmapImageRep *rep = QuirkProbeRender (frameView);
+  NSInteger bottom = 120, x = [rep pixelsWide] - 5, y, n;
+  NSUInteger counts[766];
+  NSUInteger rgb[3], bg[3] = {0, 0, 0};
+  NSInteger mode = 0, ownMax = 0, fallbackDistance, paletteDistance;
+  NSInteger fallbackMatches = 0;
+  BOOL paletteIsFallback = NO;
+  NSColor *fallback = [[NSColor darkGrayColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSColor *palette = [[[GSTheme theme] toolbarBorderColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+  NSString *detail;
+
+  if (toolbarView != nil)
+    {
+      NSRect frame = [toolbarView convertRect: [toolbarView bounds] toView: frameView];
+
+      bottom = (NSInteger)([frameView isFlipped] ? NSMaxY (frame) : NSHeight ([frameView bounds]) - NSMinY (frame)) + 2;
+    }
+  n = MIN (bottom, [rep pixelsHigh]);
+  memset (counts, 0, sizeof (counts));
+  for (y = 0; y < n; y++)
+    {
+      QuirkProbePixelAt (rep, x, y, rgb);
+      counts[rgb[0] + rgb[1] + rgb[2]]++;
+    }
+  for (y = 0; y < 766; y++)
+    if (counts[y] > counts[mode])
+      mode = y;
+  for (y = 0; y < n; y++)
+    {
+      QuirkProbePixelAt (rep, x, y, rgb);
+      if ((NSInteger)(rgb[0] + rgb[1] + rgb[2]) == mode && bg[0] + bg[1] + bg[2] == 0)
+        {
+          bg[0] = rgb[0]; bg[1] = rgb[1]; bg[2] = rgb[2];
+        }
+    }
+  /* Distances as channel sums of differences, from the modal colour. */
+  for (y = 0; y < n; y++)
+    {
+      NSInteger d;
+
+      QuirkProbePixelAt (rep, x, y, rgb);
+      d = labs ((long)rgb[0] - (long)bg[0]) + labs ((long)rgb[1] - (long)bg[1]) + labs ((long)rgb[2] - (long)bg[2]);
+      ownMax = MAX (ownMax, d);
+      if (labs ((long)rgb[0] - lround ([fallback redComponent] * 255)) <= 12
+          && labs ((long)rgb[1] - lround ([fallback greenComponent] * 255)) <= 12
+          && labs ((long)rgb[2] - lround ([fallback blueComponent] * 255)) <= 12)
+        {
+          fallbackMatches++;
+        }
+    }
+  if (palette != nil)
+    {
+      paletteIsFallback = fabs ([palette redComponent] - [fallback redComponent]) * 255 <= 12
+        && fabs ([palette greenComponent] - [fallback greenComponent]) * 255 <= 12
+        && fabs ([palette blueComponent] - [fallback blueComponent]) * 255 <= 12;
+    }
+#define EDGE_DIST(c) (labs ((long)lround ([c redComponent] * 255) - (long)bg[0]) \
+  + labs ((long)lround ([c greenComponent] * 255) - (long)bg[1]) \
+  + labs ((long)lround ([c blueComponent] * 255) - (long)bg[2]))
+  fallbackDistance = EDGE_DIST (fallback);
+  paletteDistance = (palette != nil) ? EDGE_DIST (palette) : -1;
+#undef EDGE_DIST
+  detail = [NSString stringWithFormat: @"column x %ld, %ld rows: background #%02lx%02lx%02lx; the theme's own pixels at most %ld from it; GSTheme's fallback darkGray %ld; the theme's toolbarBorderColor %ld (a separating threshold %@)",
+    (long)x, (long)n, (unsigned long)bg[0], (unsigned long)bg[1], (unsigned long)bg[2], (long)ownMax,
+    (long)fallbackDistance, (long)paletteDistance,
+    (fallbackDistance >= ownMax + 30) ? [NSString stringWithFormat: @"exists, e.g. %ld", (long)((ownMax + fallbackDistance) / 2)] : @"does not exist"];
+  detail = [detail stringByAppendingFormat: @"; %ld pixels of darkGray's colour in the column, toolbarBorderColor %@ darkGray",
+    (long)fallbackMatches, paletteIsFallback ? @"is" : @"isn't"];
+  if (fallbackDistance >= ownMax + 30
+      || (fallbackMatches == 0 && paletteIsFallback == NO))
+    [self pass: @"toolbar-edge-fallback-control" detail: detail];
+  else
+    [self fail: @"toolbar-edge-fallback-control" detail: detail];
+}
+
 /* Moving the pointer over an image toolbar button shows the hover
    background. */
+/* -ProbeOnly toolbar-visibility: libs-gui's animated toolbar show and hide
+   (csd15 0011) under the theme. The window grows or shrinks by the toolbar's
+   height keeping its top edge; the content view takes the difference; the
+   toolbar draws the same after a hide and show (padding, separator); quick
+   repeated toggles end in the last state asked for, at the first height.
+   Window frames are in device pixels, view frames in points. */
+- (void) sampleToolbarAnimation: (NSWindow *)window into: (NSMutableArray *)frames
+{
+  NSRunLoop *loop = [NSRunLoop currentRunLoop];
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 3.0];
+  NSRect last = [window frame];
+  NSTimeInterval still = 0, waited = 0;
+
+  [frames addObject: [NSValue valueWithRect: last]];
+  while ([deadline timeIntervalSinceNow] > 0)
+    {
+      [loop runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]];
+      waited += 0.01;
+      if (NSEqualRects ([window frame], last))
+        {
+          still += 0.01;
+          if (still >= 0.15 && waited >= 0.35)
+            return;
+        }
+      else
+        {
+          still = 0;
+          last = [window frame];
+          [frames addObject: [NSValue valueWithRect: last]];
+        }
+    }
+  [frames addObject: @"unsettled"];
+}
+
+- (void) checkToolbarVisibilityAnimation
+{
+  CGFloat scale = [[NSUserDefaults standardUserDefaults] floatForKey: @"GSScaleFactor"];
+  NSWindow *window = AUTORELEASE ([[NSWindow alloc] initWithContentRect: NSMakeRect (120, 200, 480, 220)
+                                                              styleMask: NSTitledWindowMask | NSClosableWindowMask
+                                                                         | NSResizableWindowMask
+                                                                backing: NSBackingStoreBuffered
+                                                                  defer: NO]);
+  NSToolbar *toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeVisibilityToolbar"]);
+  QuirkProbeRowToolbarDelegate *delegate = AUTORELEASE ([QuirkProbeRowToolbarDelegate new]);
+  NSView *content, *toolbarView;
+  NSMutableArray *hideFrames = [NSMutableArray array], *showFrames = [NSMutableArray array];
+  NSRect start, hidden, shown, contentStart, contentHidden, contentShown;
+  NSBitmapImageRep *before, *after;
+  CGFloat toolbarHeight, topDrift = 0;
+  BOOL monotonic = YES, unsettled = NO, same;
+  NSUInteger i, differing = 0;
+  NSString *detail;
+
+  if (scale <= 0)
+    scale = 1;
+  [window setReleasedWhenClosed: NO];
+  [window setTitle: @"Probe Toolbar Visibility"];
+  [toolbar setDelegate: delegate];
+  [toolbar setDisplayMode: NSToolbarDisplayModeIconOnly];
+  [toolbar setAllowsUserCustomization: NO];
+  [window setToolbar: toolbar];
+  [window makeKeyAndOrderFront: nil];
+  QuirkProbeSettleWindow (window);
+  content = [window contentView];
+  toolbarView = [toolbar _toolbarView];
+  toolbarHeight = NSHeight ([toolbarView frame]);
+  start = [window frame];
+  contentStart = [content frame];
+  before = QuirkProbeRender (toolbarView);
+
+  /* Hide, sampling the frame through the animation. */
+  [toolbar setVisible: NO];
+  [self sampleToolbarAnimation: window into: hideFrames];
+  hidden = [window frame];
+  contentHidden = [content frame];
+  /* Show again. */
+  [toolbar setVisible: YES];
+  [self sampleToolbarAnimation: window into: showFrames];
+  shown = [window frame];
+  contentShown = [content frame];
+  toolbarView = [toolbar _toolbarView];
+
+  for (i = 0; i < [hideFrames count] + [showFrames count]; i++)
+    {
+      BOOL hiding = i < [hideFrames count];
+      id o = hiding ? [hideFrames objectAtIndex: i] : [showFrames objectAtIndex: i - [hideFrames count]];
+      NSRect f, p;
+
+      if ([o isKindOfClass: [NSValue class]] == NO)
+        {
+          unsettled = YES;
+          continue;
+        }
+      f = [o rectValue];
+      topDrift = MAX (topDrift, fabs (NSMaxY (f) - NSMaxY (start)));
+      if (i > 0 && i != [hideFrames count])
+        {
+          id q = hiding ? [hideFrames objectAtIndex: i - 1] : [showFrames objectAtIndex: i - [hideFrames count] - 1];
+
+          if ([q isKindOfClass: [NSValue class]])
+            {
+              p = [q rectValue];
+              if (hiding ? NSHeight (f) > NSHeight (p) : NSHeight (f) < NSHeight (p))
+                monotonic = NO;
+            }
+        }
+    }
+  detail = [NSString stringWithFormat: @"scale %g; toolbar %gpt; window %@ -> hidden %@ (%lu frames) -> shown %@ (%lu frames); "
+    @"top edge drift %g device px; heights %@%@",
+    scale, toolbarHeight, NSStringFromRect (start), NSStringFromRect (hidden), (unsigned long)[hideFrames count],
+    NSStringFromRect (shown), (unsigned long)[showFrames count], topDrift, monotonic ? @"monotonic" : @"not monotonic",
+    unsettled ? @"; did not settle within 3 s" : @""];
+  if (unsettled == NO && monotonic && topDrift <= 1.0
+    && fabs ((NSHeight (start) - NSHeight (hidden)) - toolbarHeight * scale) <= 1.0
+    && fabs (NSHeight (shown) - NSHeight (start)) <= 1.0 && NSWidth (shown) == NSWidth (start))
+    [self pass: @"toolbar-visibility-top-edge" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-top-edge" detail: detail];
+
+  /* The content view takes the toolbar's height and keeps its width; with
+     the toolbar back it meets the toolbar again. */
+  detail = [NSString stringWithFormat: @"content %@ -> hidden %@ -> shown %@ (toolbar %gpt, bottom at %g)",
+    NSStringFromRect (contentStart), NSStringFromRect (contentHidden), NSStringFromRect (contentShown),
+    toolbarHeight, NSMinY ([toolbarView frame])];
+  if (fabs ((NSHeight (contentHidden) - NSHeight (contentStart)) - toolbarHeight) <= 0.5
+    && fabs (NSHeight (contentShown) - NSHeight (contentStart)) <= 0.5
+    && NSWidth (contentHidden) == NSWidth (contentStart) && NSWidth (contentShown) == NSWidth (contentStart)
+    && fabs (NSMinY ([toolbarView frame]) - NSMaxY (contentShown)) <= 1.0)
+    [self pass: @"toolbar-visibility-content" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-content" detail: detail];
+
+  /* The toolbar draws the same after a hide and show: its padding,
+     background and bottom separator are back. */
+  after = QuirkProbeRender (toolbarView);
+  same = [before pixelsWide] == [after pixelsWide] && [before pixelsHigh] == [after pixelsHigh];
+  if (same)
+    {
+      NSInteger x, y;
+
+      for (y = 0; y < [before pixelsHigh]; y++)
+        for (x = 0; x < [before pixelsWide]; x++)
+          {
+            NSUInteger a[4] = {0}, b[4] = {0};
+
+            [before getPixel: a atX: x y: y];
+            [after getPixel: b atX: x y: y];
+            if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2])
+              differing++;
+          }
+    }
+  detail = [NSString stringWithFormat: @"toolbar bitmap %ldx%ld before, %ldx%ld after; %lu pixels differ",
+    (long)[before pixelsWide], (long)[before pixelsHigh], (long)[after pixelsWide], (long)[after pixelsHigh],
+    (unsigned long)differing];
+  if (same && differing == 0)
+    [self pass: @"toolbar-visibility-redraw" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-redraw" detail: detail];
+
+  /* Quick toggles, each before the last animation ends: the window ends in
+     the last state asked for (shown), at the first height, top edge kept. */
+  for (i = 0; i < 6; i++)
+    {
+      [toolbar setVisible: (i % 2 == 1)];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.04]];
+    }
+  unsettled = QuirkProbeSettleWindow (window) == NO;
+  toolbarView = [toolbar _toolbarView];
+  detail = [NSString stringWithFormat: @"6 toggles 40ms apart, last shown: visible %@, window %@ (first %@), toolbar %gpt over content to %g%@",
+    [toolbar isVisible] ? @"yes" : @"no", NSStringFromRect ([window frame]), NSStringFromRect (start),
+    NSHeight ([toolbarView frame]), NSMaxY ([content frame]), unsettled ? @"; did not settle within 3 s" : @""];
+  if (unsettled == NO && [toolbar isVisible] && [toolbarView window] == window
+    && fabs (NSHeight ([window frame]) - NSHeight (start)) <= 1.0 && fabs (NSMaxY ([window frame]) - NSMaxY (start)) <= 1.0
+    && fabs (NSHeight ([toolbarView frame]) - toolbarHeight) <= 0.5
+    && fabs (NSMinY ([toolbarView frame]) - NSMaxY ([content frame])) <= 1.0)
+    [self pass: @"toolbar-visibility-repeat" detail: detail];
+  else
+    [self fail: @"toolbar-visibility-repeat" detail: detail];
+
+  [window orderOut: nil];
+}
+
 - (void) checkToolbarHover
 {
   NSView *frameView = [[_toolbarWindow contentView] superview];
@@ -4427,7 +6925,9 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   after = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsAnyPixel, edge).darkest;
   QuirkProbeMoveMouse (_toolbarWindow, NSMakePoint (NSMaxX (inWindow) + 150, NSMinY (inWindow) - 30));
 
-  if (after + 20 <= before)
+  /* Darkest pixel of the strip: libadwaita's hover is the foreground at a
+     low opacity, darker in the light palette and lighter in the dark. */
+  if (QuirkProbeUsesDarkPalette () ? after >= before + 20 : after + 20 <= before)
     {
       [self pass: @"toolbar-hover"
           detail: [NSString stringWithFormat: @"background %lu away from the pointer, %lu under it",
@@ -4505,8 +7005,11 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   NSWindow *main = [self windowWithFrame: NSMakeRect (480, 600, 200, 60) title: @"QuirkProbe Focus Main"];
   NSWindow *dialog = [self windowWithFrame: NSMakeRect (480, 700, 260, 60) title: @"QuirkProbe Focus Dialog"];
   NSButton *checkbox = AUTORELEASE ([[NSButton alloc] initWithFrame: NSMakeRect (20, 18, 220, 24)]);
-  QuirkProbeInk opened, afterKey;
+  QuirkProbeInk opened, afterKey, patch = { 0 };
   NSString *detail;
+  NSString *invalid = nil;
+  BOOL dark = QuirkProbeUsesDarkPalette ();
+  BOOL valid = dark ? QuirkProbeFocusDetectorValid (&invalid) : YES;
 
   [checkbox setButtonType: NSSwitchButton];
   [checkbox setTitle: @"Show sizes"];
@@ -4520,6 +7023,12 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   QuirkProbeSendApplicationEvent (dialog, NSKeyDown);
   [dialog display];
   afterKey = QuirkProbeMeasure (QuirkProbeRender (checkbox), QuirkProbeIsFocusBlue);
+  if (dark)
+    {
+      /* Negative control: window background above-left of the checkbox. */
+      patch = QuirkProbeMeasureIn (QuirkProbeRender ([dialog contentView]), QuirkProbeIsFocusBlue,
+                                   NSMakeRect (0, 0, 15, 15));
+    }
   [self saveWindow: dialog named: @"focus-visible-per-window"];
   /* Leave focus-visible off for later checks. */
   QuirkProbeSendApplicationEvent (dialog, NSLeftMouseDown);
@@ -4532,7 +7041,16 @@ QuirkProbeSegmentContrast(NSBitmapImageRep *rep, NSInteger segment, NSUInteger *
   detail = [NSString stringWithFormat: @"checkbox ring pixels: %lu when the dialog opens after a key "
     @"in another window (want 0), %lu after a key in the dialog", (unsigned long)opened.count,
     (unsigned long)afterKey.count];
-  if (opened.count == 0 && afterKey.count > 20)
+  if (dark)
+    {
+      detail = [detail stringByAppendingFormat: @"; dark: %lu in the background patch (want 0)",
+        (unsigned long)patch.count];
+    }
+  if (valid == NO)
+    {
+      [self fail: @"focus-visible-per-window" detail: [NSString stringWithFormat: @"%@; %@", invalid, detail]];
+    }
+  else if (opened.count == 0 && afterKey.count > 20 && patch.count == 0)
     {
       [self pass: @"focus-visible-per-window" detail: detail];
     }
@@ -4659,8 +7177,13 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect (40, 15, 120, 30)];
   NSRect bounds;
   NSRect inner;
-  QuirkProbeInk afterClick, afterKey, title, corner;
+  QuirkProbeInk afterClick, afterKey, title, corner, patch = { 0 };
   NSString *detail;
+  NSString *invalid = nil;
+  BOOL dark = QuirkProbeUsesDarkPalette ();
+  BOOL valid = dark ? QuirkProbeFocusDetectorValid (&invalid) : YES;
+  NSUInteger observed[3] = { 0, 0, 0 };
+  NSInteger expected[3] = { 0, 0, 0 };
 
   [button setTitle: @"Cancel"];
   [button setBezelStyle: NSRoundedBezelStyle];
@@ -4679,6 +7202,18 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   afterKey = QuirkProbeMeasure (QuirkProbeRender (button), QuirkProbeIsFocusBlue);
   title = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsFocusBlue, inner);
   corner = QuirkProbeMeasureIn (QuirkProbeRender (button), QuirkProbeIsFocusBlue, NSMakeRect (0, 0, 2, 2));
+  if (dark)
+    {
+      NSBitmapImageRep *rep = QuirkProbeRender (button);
+
+      /* Negative control: window background left of the button. */
+      patch = QuirkProbeMeasureIn (QuirkProbeRender ([window contentView]), QuirkProbeIsFocusBlue,
+                                   NSMakeRect (0, 0, 30, 20));
+      if (afterKey.count > 0)
+        {
+          QuirkProbeRingPixel (rep, afterKey.minX + 1, afterKey.minY + afterKey.height / 2, observed);
+        }
+    }
   [self saveWindow: window named: @"button-focus"];
   /* Leave focus-visible off for later checks. */
   QuirkProbeSendApplicationEvent (window, NSLeftMouseDown);
@@ -4690,9 +7225,22 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
     (unsigned long)afterClick.count, (unsigned long)afterKey.count,
     (long)afterKey.width, (long)afterKey.height, NSWidth (bounds), NSHeight (bounds),
     (unsigned long)title.count, (unsigned long)corner.count];
-  if (afterClick.count == 0 && afterKey.count > 0
+  if (dark)
+    {
+      QuirkProbeExpectedRing (expected);
+      detail = [detail stringByAppendingFormat: @"; dark: expected ring (%ld,%ld,%ld) +-%ld, "
+        @"observed (%lu,%lu,%lu) at the left edge, %lu in the background patch (want 0)",
+        (long)expected[0], (long)expected[1], (long)expected[2], (long)QuirkProbeRingTolerance,
+        (unsigned long)observed[0], (unsigned long)observed[1], (unsigned long)observed[2],
+        (unsigned long)patch.count];
+    }
+  if (valid == NO)
+    {
+      [self fail: @"button-focus-ring" detail: [NSString stringWithFormat: @"%@; %@", invalid, detail]];
+    }
+  else if (afterClick.count == 0 && afterKey.count > 0
     && afterKey.width + 4 >= NSWidth (bounds) && afterKey.height + 4 >= NSHeight (bounds)
-    && title.count == 0 && corner.count == 0)
+    && title.count == 0 && corner.count == 0 && patch.count == 0)
     {
       [self pass: @"button-focus-ring" detail: detail];
     }
@@ -4792,7 +7340,7 @@ QuirkProbeRowsUnlikeBackground (NSBitmapImageRep *rep, NSRect rect)
   [self saveWindow: window named: @"tabs"];
   [window orderOut: nil];
 
-  accent = QuirkProbeMeasureIn (rep, QuirkProbeIsFocusBlue, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
+  accent = QuirkProbeMeasureIn (rep, QuirkProbeIsStrongAccent, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
   text = QuirkProbeMeasureIn (rep, QuirkProbeIsTextInk, NSMakeRect (0, 0, [rep pixelsWide], tabHeight));
   detail = [NSString stringWithFormat: @"accent %ldx%ld at x %ld in a %gpt strip; labels from x %ld",
     (long)accent.width, (long)accent.height, (long)accent.minX, tabHeight, (long)text.minX];
@@ -5124,6 +7672,7 @@ static NSString *QuirkProbeOverflowShown = nil;
       ASSIGN (QuirkProbeOverflowShown, @"");
       [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
                                   onScreen: [[window screen] screenNumber]];
+      QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
       [self after: 0.3 perform: @selector(inspectOverflowMenu:) mode: NSEventTrackingRunLoopMode];
       [NSApp postEvent: up atStart: NO];
       [menuView mouseDown: down];
@@ -5365,6 +7914,31 @@ static NSString *QuirkProbeOverflowShown = nil;
 static NSMutableArray *QuirkProbePrimaryTitles = nil;
 /* Set when the Escape check had to close the menu with a click. */
 static BOOL QuirkProbeEscapeNeededClick = NO;
+
+/* Item 7 (#845): the pointer warp is asynchronous (an X WarpPointer), and
+   libs-gui's tracking reads the pointer with
+   mouseLocationOutsideOfEventStream. A click sent before the warp lands
+   reads the old position, and tracking can end before the first tick.
+   Wait until the server reports the pointer at the target, up to 0.5 s.
+   Returns the milliseconds it took, or -1 if it never got there. */
+static NSInteger
+QuirkProbeWarpSettled (NSPoint screenPoint)
+{
+  NSDate *start = [NSDate date];
+
+  while ([start timeIntervalSinceNow] > -0.5)
+    {
+      NSPoint now = [NSEvent mouseLocation];
+
+      if (fabs (now.x - screenPoint.x) <= 1 && fabs (now.y - screenPoint.y) <= 1)
+        return (NSInteger)(-[start timeIntervalSinceNow] * 1000);
+      [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+                               beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]];
+    }
+  return -1;
+}
+
+static NSInteger QuirkProbeLongWarpMs = -2;   /* -2: no warp in this walk */
 /* Set when the Escape check's timer pressed Escape before the check's click
    returned. It isn't when something else had already closed the menu: the
    check then proves nothing about Escape. */
@@ -5516,6 +8090,7 @@ QuirkProbeVisibleMenus (void)
       ASSIGN (QuirkProbeMenuBarOpen, @"");
       [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                                   onScreen: [[_controlsWindow screen] screenNumber]];
+      QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
       [self after: 0.3 perform: @selector(inspectPopUpMenu:) mode: NSEventTrackingRunLoopMode];
       [NSApp postEvent: up atStart: NO];
       [_popUpButton mouseDown: down];
@@ -5638,6 +8213,7 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
 
   [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                               onScreen: [[_controlsWindow screen] screenNumber]];
+  QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
   [bar mouseDown: down];
 }
 
@@ -5654,6 +8230,7 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
 
   [GSCurrentServer () setMouseLocation: [_controlsWindow convertBaseToScreen: point]
                               onScreen: [[_controlsWindow screen] screenNumber]];
+  QuirkProbeWarpSettled ([_controlsWindow convertBaseToScreen: point]);   /* #845: let the async warp land first */
   [NSApp postEvent: up atStart: NO];
   [bar mouseDown: down];
 }
@@ -5921,6 +8498,2806 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
   [NSApp postEvent: up atStart: NO];
 }
 
+/* Overnight #653: keys and the ☰ menu (#2417 K1, K2, A1, and F10). A
+   window of its own with a text field holding the keys and ☰. */
+static BOOL QuirkProbeKeysMenuSeen = NO;
+/* When keysOpenMenuOf:'s closing click comes if nothing else closed it. */
+static NSTimeInterval QuirkProbeKeysFallback = 1.5;
+static NSInteger QuirkProbeKeysWindowNumber = 0;
+
+static void
+QuirkProbePostKey (NSString *characters, unsigned short keyCode)
+{
+  [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                    timestamp: 0 windowNumber: QuirkProbeKeysWindowNumber context: nil
+                                   characters: characters charactersIgnoringModifiers: characters
+                                    isARepeat: NO keyCode: keyCode]
+           atStart: NO];
+}
+
+static BOOL
+QuirkProbeVerticalMenuShowing (void)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO)
+        return YES;
+    }
+  return NO;
+}
+
+/* In the tracking loop: what's showing, then keys. */
+- (void) keysDownThenEscape: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) keysLetterThenEscape: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey (@"x", 53);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) keysEscapeOnly: (NSTimer *)timer
+{
+  QuirkProbeKeysMenuSeen = QuirkProbeVerticalMenuShowing ();
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+/* If keys didn't close the menu: a click on the window, clear of the
+   menu, as a user would (a windowless release can be taken for the
+   theme's spare one). Repeats until tracking ends. */
+- (void) keysCloseByClick: (NSTimer *)timer
+{
+  NSPoint point = NSMakePoint (5, 5);
+
+  QuirkProbeEscapeNeededClick = YES;
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: QuirkProbeKeysWindowNumber context: nil eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: QuirkProbeKeysWindowNumber context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+/* As the application's loop would after tracking: what was left queued
+   goes out. */
+static void
+QuirkProbeDispatchQueued (void)
+{
+  NSEvent *event;
+  int n = 0;
+
+  while (n++ < 50 && (event = [NSApp nextEventMatchingMask: NSAnyEventMask untilDate: [NSDate distantPast]
+                                                  inMode: NSDefaultRunLoopMode dequeue: YES]) != nil)
+    {
+      [NSApp sendEvent: event];
+    }
+}
+
+/* Opens ☰ with a click; `selector` runs 0.3 s into tracking; a click at
+   1.5 s closes it if nothing else did. Returns whether the click was
+   needed. */
+- (BOOL) keysOpenMenuOf: (NSView *)button in: (NSWindow *)window then: (SEL)selector
+{
+  NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+  NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+  NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                  windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1];
+  NSTimer *step, *fallback;
+
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  QuirkProbeEscapeNeededClick = NO;
+  QuirkProbeKeysMenuSeen = NO;
+  step = [self after: 0.3 perform: selector mode: NSEventTrackingRunLoopMode];
+  fallback = [NSTimer timerWithTimeInterval: QuirkProbeKeysFallback target: self selector: @selector(keysCloseByClick:)
+                                   userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [button mouseDown: click];
+  [fallback invalidate];
+  [step invalidate];
+  return QuirkProbeEscapeNeededClick;
+}
+
+/* ☰'s ticks: the theme draws a ticked item's mark in the accent, unless
+   the app gave the item an image of its own. ☰ shows copies of the menu
+   bar's items, so a copy must still count as using the default mark.
+   Rows in ☰ (the menu bar's top level): on, mixed, and on with a custom
+   (magenta) image; a submenu's on row, opened with Down and Right. Each
+   row's state column is classified: accent, darker than the row (libs-gui's
+   black image) or magenta. */
+static NSMutableDictionary *QuirkProbeTickRows;
+
+static NSMenuView *
+QuirkProbeVisibleMenuViewWithItem (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+
+static void
+QuirkProbeClassifyTick (NSMenuView *menuView, NSString *title)
+{
+  NSInteger index = [[menuView menu] indexOfItemWithTitle: title];
+  NSBitmapImageRep *rep;
+  NSRect row;
+  NSUInteger bg[3], px[3], accent = 0, dark = 0, magenta = 0;
+  NSInteger x, y, bgSum;
+  CGFloat stateColumn = 26, inset = 2, edge = 6;
+
+  if (index < 0)
+    return;
+  /* The window's frame, so the menu's background is under the row. */
+  {
+    NSView *frameView = [[[menuView window] contentView] superview];
+    CGFloat scale;
+
+    rep = QuirkProbeRender (frameView);
+    row = [frameView convertRect: [menuView rectOfItemAtIndex: index] fromView: menuView];
+    /* In the image's pixels: y from the top. */
+    if ([frameView isFlipped] == NO)
+      row.origin.y = NSHeight ([frameView bounds]) - NSMaxY (row);
+    /* The cached image is in device pixels: at a scale factor, the row's
+       points cover pixelsWide / width as many pixels. */
+    scale = (NSWidth ([frameView bounds]) > 0.0) ? [rep pixelsWide] / NSWidth ([frameView bounds]) : 1.0;
+    row = NSMakeRect (NSMinX (row) * scale, NSMinY (row) * scale, NSWidth (row) * scale, NSHeight (row) * scale);
+    stateColumn = 26 * scale;
+    inset = 2 * scale;
+    edge = 6 * scale;
+  }
+  QuirkProbePixelAt (rep, (NSInteger)(NSMaxX (row) - edge), (NSInteger)NSMidY (row), bg);
+  bgSum = bg[0] + bg[1] + bg[2];
+  /* The state column: the row's first 26 pt (a submenu's label
+     starts at 28). Darker than the row and
+     neutral is libs-gui's black image; the accent's anti-aliased edges on a
+     light row aren't. */
+  for (y = (NSInteger)(NSMinY (row) + inset); y < (NSInteger)(NSMaxY (row) - inset); y++)
+    for (x = (NSInteger)NSMinX (row); x < (NSInteger)(NSMinX (row) + stateColumn); x++)
+      {
+        NSInteger r, g, b;
+
+        QuirkProbePixelAt (rep, x, y, px);
+        r = px[0]; g = px[1]; b = px[2];
+        if (r > 180 && b > 180 && g < 100)
+          magenta++;
+        else if (b - r > 50 && b > 120)
+          accent++;
+        else if (r + g + b < bgSum - 60 && labs (r - b) < 30 && labs (g - b) < 30)
+          dark++;  /* neutral: libs-gui's image, not the accent's edge */
+      }
+  [QuirkProbeTickRows setObject: [NSString stringWithFormat: @"accent %lu, dark %lu, magenta %lu",
+                                   (unsigned long)accent, (unsigned long)dark, (unsigned long)magenta]
+                         forKey: title];
+}
+
+- (void) ticksInspectSubmenu: (NSTimer *)timer
+{
+  NSMenuView *sub = QuirkProbeVisibleMenuViewWithItem (@"Sub tick");
+
+  if (sub != nil)
+    QuirkProbeClassifyTick (sub, @"Sub tick");
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksInspect: (NSTimer *)timer
+{
+  NSMenuView *primary = QuirkProbeVisibleMenuViewWithItem (@"Probe Ticks");
+  NSInteger i, downs;
+
+  QuirkProbeKeysMenuSeen = (primary != nil);
+  if (primary == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  QuirkProbeClassifyTick (primary, @"Tick on");
+  QuirkProbeClassifyTick (primary, @"Tick mixed");
+  QuirkProbeClassifyTick (primary, @"Tick custom");
+  /* Down to "Probe Ticks" (from nothing highlighted, the first Down
+     highlights the first row), then Right into its submenu. */
+  downs = [[primary menu] indexOfItemWithTitle: @"Probe Ticks"] + 1;
+  for (i = 0; i < downs; i++)
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+  [self after: 0.5 perform: @selector(ticksInspectSubmenu:) mode: NSEventTrackingRunLoopMode];
+}
+
+- (void) checkPrimaryMenuTicks
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenu *appMenu = [[mainMenu itemAtIndex: 0] submenu];
+  NSMenuItem *on, *mixed, *custom, *ticksItem, *sub, *plain;
+  NSMenu *ticksMenu;
+  NSWindow *window;
+  NSView *button;
+  NSString *names[4] = { @"Tick on", @"Tick mixed", @"Sub tick", @"Tick custom" };
+  NSMutableArray *parts = [NSMutableArray array];
+  BOOL ok = YES;
+  int i;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-ticks" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  if (appMenu == nil)
+    {
+      [self skip: @"menu-ticks" detail: @"no application menu"];
+      return;
+    }
+  on = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick on" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  mixed = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick mixed" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  custom = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick custom" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  [on setState: NSOnState];
+  [mixed setState: NSMixedState];
+  [custom setOnStateImage: [self magentaImage]];
+  [custom setState: NSOnState];
+  /* At the menu bar's top level: ☰ shows copies of those. */
+  [mainMenu addItem: on];
+  [mainMenu addItem: mixed];
+  [mainMenu addItem: custom];
+  ticksMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Probe Ticks"]);
+  plain = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Sub first" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  sub = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Sub tick" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  [sub setState: NSOnState];
+  [ticksMenu addItem: plain];
+  [ticksMenu addItem: sub];
+  ticksItem = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Probe Ticks" action: NULL keyEquivalent: @""]);
+  [ticksItem setSubmenu: ticksMenu];
+  [mainMenu addItem: ticksItem];
+
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu Ticks"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  if (button != nil)
+    {
+      QuirkProbeDropStaleKeys ();
+      [self keysOpenMenuOf: button in: window then: @selector(ticksInspect:)];
+      QuirkProbeDispatchQueued ();
+    }
+  [mainMenu removeItem: on];
+  [mainMenu removeItem: mixed];
+  [mainMenu removeItem: custom];
+  [mainMenu removeItem: ticksItem];
+  [window orderOut: nil];
+  if (button == nil)
+    {
+      [self skip: @"menu-ticks" detail: @"no ☰ in the window"];
+      return;
+    }
+  for (i = 0; i < 4; i++)
+    {
+      NSString *found = [QuirkProbeTickRows objectForKey: names[i]];
+      NSInteger accent = 0, dark = 0, magenta = 0;
+
+      if (found == nil)
+        {
+          [parts addObject: [NSString stringWithFormat: @"%@: not shown", names[i]]];
+          ok = NO;
+          continue;
+        }
+      sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+      [parts addObject: [NSString stringWithFormat: @"%@: %@", names[i], found]];
+      if (i < 3 && (accent < 4 || dark >= accent || magenta > 0))
+        ok = NO;
+      if (i == 3 && (magenta < 10 || accent > 0))
+        ok = NO;
+    }
+  if (ok)
+    [self pass: @"menu-ticks" detail: [NSString stringWithFormat: @"want the accent mark on, mixed and in a submenu, the app's own image kept: %@",
+      [parts componentsJoinedByString: @"; "]]];
+  else
+    [self fail: @"menu-ticks" detail: [NSString stringWithFormat: @"want the accent mark on, mixed and in a submenu, the app's own image kept: %@",
+      [parts componentsJoinedByString: @"; "]]];
+}
+
+- (void) noteMenuTick: (id)sender
+{
+}
+
+/* Goal 3020: ☰'s copies and state.
+   - An item with an off image of the app's own (magenta), off: ☰ shows it.
+   - An item set mixed, then on, then off, ☰ opened after each: the copy
+     shows that state's mark each time (accent dash, accent tick, none).
+   - While ☰ is open the app turns an original item off (a synthetic
+     target, as a model change would): what the open copy shows.
+   - Return on a ☰ row whose action toggles [sender state], as many apps'
+     do: whether the app's own item (the original) changed. */
+static NSInteger QuirkProbeTickToggles = 0;
+static NSMenuItem *QuirkProbeTickLive = nil;      /* the original changed while open */
+static NSString *QuirkProbeTickLiveSeen = nil;
+
+- (void) record: (BOOL)ok name: (NSString *)name detail: (NSString *)detail
+{
+  if (ok)
+    [self pass: name detail: detail];
+  else
+    [self fail: name detail: detail];
+}
+
+- (void) toggleMenuTick: (id)sender
+{
+  QuirkProbeTickToggles++;
+  [sender setState: [sender state] == NSOnState ? NSOffState : NSOnState];
+}
+
+- (void) ticksInspectOne: (NSTimer *)timer
+{
+  NSString *title = [timer userInfo] != nil ? [timer userInfo] : @"Tick state";
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Tick state");
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Tick offimg");
+  QuirkProbeKeysMenuSeen = (view != nil);
+  (void)title;
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksChangeWhileOpen: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [QuirkProbeTickLive setState: NSOffState];
+  [view setNeedsDisplay: YES];
+  [view display];
+  QuirkProbeClassifyTick (view, @"Tick state");
+  {
+    NSMenuItem *copy = (NSMenuItem *)[[view menu] itemAtIndex: [[view menu] indexOfItemWithTitle: @"Tick state"]];
+
+    ASSIGN (QuirkProbeTickLiveSeen, ([NSString stringWithFormat: @"copy's state %ld, %@",
+      (long)[copy state], [QuirkProbeTickRows objectForKey: @"Tick state"]]));
+  }
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+static NSString *QuirkProbeTickHighlightAfter = nil;
+
+/* Stretch: the keys' row, then the open copy's state changes (as an
+   app's -validateMenuItem: or a model change would, through libs-gui's
+   -itemChanged:): is the row still highlighted? */
+- (void) ticksStateKeepsHighlight: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick state");
+  NSInteger row, before, after;
+  NSMenuItem *copy;
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  row = [[view menu] indexOfItemWithTitle: @"Tick state"];
+  copy = (NSMenuItem *)[[view menu] itemAtIndex: row];
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  [[NSRunLoop currentRunLoop] runMode: NSEventTrackingRunLoopMode beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.1]];
+  [view setHighlightedItemIndex: row];
+  before = [view highlightedItemIndex];
+  [copy setState: [copy state] == NSOnState ? NSOffState : NSOnState];
+  [view display];
+  after = [view highlightedItemIndex];
+  ASSIGN (QuirkProbeTickHighlightAfter, ([NSString stringWithFormat: @"row %ld highlighted, %ld after the copy's state changed", (long)before, (long)after]));
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) ticksChooseToggle: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Tick toggle");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  /* Down to the row with the keys, then Return (F-M3 runs it after the
+     menu closes). Set directly, the highlight raced libs-gui's tracking,
+     which gives it to the pointer until a key is pressed. */
+  {
+    NSInteger index = [[view menu] indexOfItemWithTitle: @"Tick toggle"], k;
+
+    for (k = 0; k <= index; k++)
+      {
+        NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+        if ([row isSeparatorItem] == NO && [row isEnabled])
+          QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+      }
+  }
+  QuirkProbePostKey (@"\r", 36);
+}
+
+
+/* Goal 3020 follow-up (lead #8615045): ☰ runs an action with the copy
+   as its sender. Each case uses fresh items at the menu bar's top level
+   (or in a submenu) and chooses one with Return in ☰ (or dismisses it):
+   - sender: the action toggles [sender state]: the app's item turns on;
+   - original: the action sets the app's own item (mixed), not the sender:
+     it stays mixed;
+   - conflict: the action turns the sender on and the app's item mixed:
+     the app's change stays;
+   - validated: -validateMenuItem: sets the item it's given on (the copy),
+     the action changes nothing: the app's item stays off;
+   - disabled: -validateMenuItem: says NO: nothing runs, it stays off;
+   - cancelled: the row highlighted, then Escape: nothing runs;
+   - removed / replaced: the action takes the app's item out of the menu
+     (or puts a new one in its place), then toggles the sender: neither
+     is changed;
+   - nested: a submenu's item toggled through ☰'s submenu: the app's
+     submenu item turns on;
+   - reopen: after the sender case ☰ shows the tick for it. */
+static NSMenuItem *QuirkProbeSyncOriginal = nil;
+static NSInteger QuirkProbeSyncRuns = 0;
+static NSString *QuirkProbeSyncTitle = nil;
+static NSString *QuirkProbeSyncParent = nil;
+static BOOL QuirkProbeSyncCancel = NO;
+/* Lifetime cases (lead #8616383): how the row is chosen and what follows.
+   0: Down keys and Return; 1: a click on the row (the pointer moved there
+   first); 2: Return, then a second click on ☰ queued straight after it,
+   so ☰ opens again before the item Return chose has run; 3: Return, then
+   the run that the theme queued is cancelled, so the item never runs. */
+static NSInteger QuirkProbeSyncMode = 0;
+static NSMenuItem *QuirkProbeSyncCopy = nil;    /* ☰'s copy of the row */
+static NSView *QuirkProbeSyncButton = nil;      /* not retained */
+static NSWindow *QuirkProbeSyncWindow = nil;    /* not retained */
+static BOOL QuirkProbeSyncSecondSeen = NO;
+static BOOL QuirkProbeSyncPendingLive = NO;    /* the link, as ☰ closed */
+static BOOL QuirkProbeSyncAfterLive = NO;      /* the link, once all has run */
+static NSString *QuirkProbeSyncNote = nil;   /* what the case saw in ☰ */
+static NSInteger QuirkProbeSyncDowns = 0;
+
+- (BOOL) validateMenuItem: (NSMenuItem *)item
+{
+  if ([[item title] isEqualToString: @"Sync disabled"])
+    return NO;
+  if ([[item title] isEqualToString: @"Sync validated"])
+    [item setState: NSOnState];
+  return YES;
+}
+
+- (void) syncToggleSender: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [sender setState: [sender state] == NSOnState ? NSOffState : NSOnState];
+}
+
+- (void) syncSetOriginal: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [QuirkProbeSyncOriginal setState: NSMixedState];
+}
+
+- (void) syncConflict: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [sender setState: NSOnState];
+  [QuirkProbeSyncOriginal setState: NSMixedState];
+}
+
+- (void) syncNothing: (id)sender
+{
+  QuirkProbeSyncRuns++;
+}
+
+- (void) syncRemove: (id)sender
+{
+  QuirkProbeSyncRuns++;
+  [[QuirkProbeSyncOriginal menu] removeItem: QuirkProbeSyncOriginal];
+  [sender setState: NSOnState];
+}
+
+- (void) syncReplace: (id)sender
+{
+  NSMenu *menu = [QuirkProbeSyncOriginal menu];
+  NSInteger index = [menu indexOfItem: QuirkProbeSyncOriginal];
+  NSMenuItem *fresh = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: [QuirkProbeSyncOriginal title]
+                                                               action: @selector(syncReplace:) keyEquivalent: @""]);
+
+  QuirkProbeSyncRuns++;
+  if (index >= 0)
+    {
+      [menu removeItemAtIndex: index];
+      [menu insertItem: fresh atIndex: index];
+    }
+  [sender setState: NSOnState];
+}
+
+- (void) syncChooseChild: (NSTimer *)timer
+{
+  NSMenuView *sub = QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle);
+
+  if (sub == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  /* From its first row (Sync first) down to it. */
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey (QuirkProbeSyncCancel ? [NSString stringWithFormat: @"%C", (unichar)0x1b] : @"\r",
+                     QuirkProbeSyncCancel ? 9 : 36);
+}
+
+/* In ☰: the row (or its submenu's), then Return (or Escape). */
+- (void) syncChoose: (NSTimer *)timer
+{
+  NSString *rowTitle = QuirkProbeSyncParent != nil ? QuirkProbeSyncParent : QuirkProbeSyncTitle;
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (rowTitle);
+  NSInteger index;
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  index = [[view menu] indexOfItemWithTitle: rowTitle];
+  ASSIGN (QuirkProbeSyncCopy, [[view menu] itemAtIndex: index]);
+  if (QuirkProbeSyncMode == 1)
+    {
+      /* The pointer onto the row (libs-gui's tracking reads where it is),
+         then a press and release there. */
+      NSRect row = [view rectOfItemAtIndex: index];
+      NSPoint inWindow = [view convertPoint: NSMakePoint (NSMidX (row), NSMidY (row)) toView: nil];
+
+      [GSCurrentServer () setMouseLocation: [[view window] convertBaseToScreen: inWindow]
+                                  onScreen: [[[view window] screen] screenNumber]];
+      ASSIGN (QuirkProbeSyncNote, ([NSString stringWithFormat: @"click at %@ in a menu window %@",
+        NSStringFromPoint ([[view window] convertBaseToScreen: inWindow]), NSStringFromRect ([[view window] frame])]));
+      [self after: 0.3 perform: @selector(syncClickRow:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  /* Down to it with the keys (from nothing, the first Down goes to the
+     first row that can be chosen): setting the highlight directly would
+     race libs-gui's tracking, which gives it back to the pointer until a
+     key has been pressed. Every key is queued in order. */
+  {
+    NSInteger k, downs = 0;
+
+    for (k = 0; k <= index; k++)
+      {
+        NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+        if ([row isSeparatorItem] == NO && [row isEnabled])
+          downs++;
+      }
+    /* The keys skip a disabled row: highlighted directly, Return on it
+       must run nothing either way. */
+    if ([(NSMenuItem *)[[view menu] itemAtIndex: index] isEnabled] == NO)
+      {
+        downs = 0;
+        [view setHighlightedItemIndex: index];
+      }
+    for (k = 0; k < downs; k++)
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+    QuirkProbeSyncDowns = downs;
+  }
+  ASSIGN (QuirkProbeSyncNote, ([NSString stringWithFormat: @"row %ld of %ld, %ld Down, pointer %@, menu window %@",
+    (long)index, (long)[[view menu] numberOfItems], (long)QuirkProbeSyncDowns,
+    NSStringFromPoint ([NSEvent mouseLocation]), NSStringFromRect ([[view window] frame])]));
+  if (QuirkProbeSyncParent != nil)
+    {
+      /* With the keys, as a user would: Right opens it at its first row. */
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+      [self after: 0.3 perform: @selector(syncChooseChild:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  QuirkProbePostKey (QuirkProbeSyncCancel ? [NSString stringWithFormat: @"%C", (unichar)0x1b] : @"\r",
+                     QuirkProbeSyncCancel ? 9 : 36);
+}
+
+- (void) syncClickRow: (NSTimer *)timer
+{
+  NSWindow *menuWindow = [[QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle) window] retain];
+  NSPoint point = [menuWindow mouseLocationOutsideOfEventStream];
+
+  if (menuWindow == nil)
+    {
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [menuWindow windowNumber] context: nil eventNumber: 0
+                                     clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [menuWindow windowNumber] context: nil eventNumber: 0
+                                     clickCount: 1 pressure: 0]
+           atStart: NO];
+  RELEASE (menuWindow);
+}
+
+/* In the second ☰ (case 2): note it opened, and close it. */
+- (void) syncSecondEscape: (NSTimer *)timer
+{
+  if (QuirkProbeVerticalMenuShowing ())
+    {
+      QuirkProbeSyncSecondSeen = YES;
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+    }
+}
+
+/* Whether ☰'s links are still live after the case: an action's will- and
+   did-send notifications for the old copy, with the copy's state changed
+   between them. If the original takes the change, an observer and the
+   copy's link outlived ☰. The original is put back. */
+static BOOL
+QuirkProbeSyncLinkOutlived (NSMenuItem *copy, NSMenuItem *original)
+{
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+  NSDictionary *info;
+  NSInteger before, copyBefore;
+  BOOL outlived;
+
+  if (copy == nil || original == nil)
+    return NO;
+  info = [NSDictionary dictionaryWithObject: copy forKey: @"MenuItem"];
+  before = [original state];
+  copyBefore = [copy state];
+  [nc postNotificationName: NSMenuWillSendActionNotification object: nil userInfo: info];
+  [copy setState: copyBefore == NSOnState ? NSOffState : NSOnState];
+  [nc postNotificationName: NSMenuDidSendActionNotification object: nil userInfo: info];
+  outlived = ([original state] != before);
+  [original setState: before];
+  [copy setState: copyBefore];
+  return outlived;
+}
+
+/* One case: `item` (titled `title`) added at the top level, or in a
+   submenu titled `parent`; chosen (or dismissed) in ☰. Returns the
+   original's state after, as the app sees it. */
+- (NSInteger) syncCase: (NSMenuItem *)item parent: (NSString *)parent cancel: (BOOL)cancel
+                window: (NSWindow *)window button: (NSView *)button
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenuItem *holder = nil;
+  NSInteger state;
+
+  if (parent != nil)
+    {
+      NSMenu *sub = AUTORELEASE ([[NSMenu alloc] initWithTitle: parent]);
+
+      [sub addItemWithTitle: @"Sync first" action: @selector(syncNothing:) keyEquivalent: @""];
+      [sub addItem: item];
+      holder = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: parent action: NULL keyEquivalent: @""]);
+      [holder setSubmenu: sub];
+      [mainMenu addItem: holder];
+    }
+  else
+    [mainMenu addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  ASSIGN (QuirkProbeSyncParent, parent);
+  QuirkProbeSyncCancel = cancel;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeSyncButton = button;
+  QuirkProbeSyncWindow = window;
+  QuirkProbeSyncSecondSeen = NO;
+  DESTROY (QuirkProbeSyncCopy);
+  ASSIGN (QuirkProbeSyncNote, @"menu not seen");
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
+  QuirkProbeSyncPendingLive = QuirkProbeSyncLinkOutlived (QuirkProbeSyncCopy, item);
+  if (QuirkProbeSyncMode == 3)
+    {
+      /* What the theme queued to run the chosen item is cancelled, as an
+         application quitting or tearing its run loop down would. */
+      Class runner = NSClassFromString (@"GnomeThemeMenuEscape");
+
+      if (runner != Nil)
+        [[NSRunLoop currentRunLoop] cancelPerformSelectorsWithTarget: runner];
+    }
+  if (QuirkProbeSyncMode == 2)
+    {
+      /* A quick second click on ☰, queued once the first ☰ has closed and
+         before the run loop gets to the item Return chose: the
+         application takes queued events first. */
+      NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+      NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+      NSTimer *second;
+
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                         clickCount: 1 pressure: 1]
+               atStart: NO];
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                         clickCount: 1 pressure: 0]
+               atStart: NO];
+      second = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(syncSecondEscape:)
+                                     userInfo: nil repeats: YES];
+
+      [[NSRunLoop currentRunLoop] addTimer: second forMode: NSEventTrackingRunLoopMode];
+      QuirkProbeDispatchQueued ();
+      [second invalidate];
+    }
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  if (QuirkProbeSyncMode == 1)
+    {
+      /* The pointer back off the menus. */
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: NSMakePoint (-200, -200)]
+                                  onScreen: [[window screen] screenNumber]];
+    }
+  state = [item state];
+  /* While the original is still in its menu (the link needs that). */
+  QuirkProbeSyncAfterLive = QuirkProbeSyncLinkOutlived (QuirkProbeSyncCopy, item);
+  if (holder != nil)
+    [mainMenu removeItem: holder];
+  else
+    {
+      /* The case may have replaced it: take out whatever has its title. */
+      NSInteger index;
+
+      while ((index = [mainMenu indexOfItemWithTitle: [item title]]) >= 0)
+        [mainMenu removeItemAtIndex: index];
+    }
+  return state;
+}
+
+static NSMenuItem *
+QuirkProbeSyncItem (NSString *title, SEL action, NSInteger state)
+{
+  NSMenuItem *item = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: title action: action keyEquivalent: @""]);
+
+  /* Changed once, so libs-gui keeps a state column for it. */
+  [item setState: NSOnState];
+  [item setState: state];
+  return item;
+}
+
+static NSString *
+QuirkProbeStateName (NSInteger state)
+{
+  return state == NSOnState ? @"on" : (state == NSMixedState ? @"mixed" : @"off");
+}
+
+- (void) checkPrimaryMenuStateSync
+{
+  NSWindow *window;
+  NSView *button;
+  NSMenuItem *item;
+  NSInteger state, runs;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-state" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu State"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [window orderOut: nil];
+      [self skip: @"menu-state" detail: @"no ☰ in the window"];
+      return;
+    }
+
+#define SYNC_CHECK(ident, ok, fmt, ...) \
+  [self record: (ok) name: ident detail: [NSString stringWithFormat: @"%@ [%@]", [NSString stringWithFormat: fmt, __VA_ARGS__], QuirkProbeSyncNote]]
+
+  item = QuirkProbeSyncItem (@"Sync toggle", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  runs = QuirkProbeSyncRuns;
+  SYNC_CHECK (@"menu-state-sender", runs == 1 && state == NSOnState,
+              @"the action toggles [sender state] (the copy): ran %ld time(s); the app's item is %@ (want on)",
+              (long)runs, QuirkProbeStateName (state));
+
+  /* Reopen: ☰'s new copy of the (now on) item shows the tick. */
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncReopenInspect:)];
+  QuirkProbeDispatchQueued ();
+  [[NSApp mainMenu] removeItem: item];
+  {
+    NSString *found = [QuirkProbeTickRows objectForKey: @"Sync toggle"];
+    long accent = 0, dark = 0, magenta = 0;
+
+    if (found != nil)
+      sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+    SYNC_CHECK (@"menu-state-reopen", state == NSOnState && accent >= 4 && dark == 0,
+                @"☰ reopened after the toggle: want the accent tick: %@", found != nil ? found : @"not shown");
+  }
+
+  item = QuirkProbeSyncItem (@"Sync original", @selector(syncSetOriginal:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-original-only", QuirkProbeSyncRuns == 1 && state == NSMixedState,
+              @"the action sets the app's own item mixed, not the sender: ran %ld; the app's item is %@ (want mixed)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync conflict", @selector(syncConflict:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-conflict", QuirkProbeSyncRuns == 1 && state == NSMixedState,
+              @"the action turns the sender on and the app's item mixed: ran %ld; the app's item is %@ (want mixed: the app's change stays)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync validated", @selector(syncNothing:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-validated", QuirkProbeSyncRuns == 1 && state == NSOffState,
+              @"-validateMenuItem: sets the copy on, the action changes nothing: ran %ld; the app's item is %@ (want off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync disabled", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-disabled", QuirkProbeSyncRuns == 0 && state == NSOffState,
+              @"a disabled item chosen: ran %ld; the app's item is %@ (want not run, off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync cancel", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: YES window: window button: button];
+  SYNC_CHECK (@"menu-state-cancelled", QuirkProbeSyncRuns == 0 && state == NSOffState,
+              @"the row highlighted, then Escape: ran %ld; the app's item is %@ (want not run, off)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+
+  item = QuirkProbeSyncItem (@"Sync remove", @selector(syncRemove:), NSOffState);
+  state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-removed", QuirkProbeSyncRuns == 1 && state == NSOffState && [item menu] == nil,
+              @"the action takes the app's item out, then toggles the sender: ran %ld; the removed item is %@ (want off), in a menu: %@",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state), [item menu] != nil ? @"yes" : @"no");
+
+  item = QuirkProbeSyncItem (@"Sync replace", @selector(syncReplace:), NSOffState);
+  {
+    NSInteger freshState = -9;
+
+    /* The new item is looked up before syncCase: takes it out. */
+    [[NSApp mainMenu] addItem: item];
+    ASSIGN (QuirkProbeSyncOriginal, item);
+    ASSIGN (QuirkProbeSyncTitle, [item title]);
+    DESTROY (QuirkProbeSyncParent);
+    QuirkProbeSyncCancel = NO;
+    QuirkProbeSyncRuns = 0;
+    QuirkProbeDropStaleKeys ();
+    [self keysOpenMenuOf: button in: window then: @selector(syncChoose:)];
+    QuirkProbeDispatchQueued ();
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+    {
+      NSInteger index = [[NSApp mainMenu] indexOfItemWithTitle: @"Sync replace"];
+      NSMenuItem *fresh = index >= 0 ? (NSMenuItem *)[[NSApp mainMenu] itemAtIndex: index] : nil;
+
+      freshState = fresh != nil ? [fresh state] : -9;
+      SYNC_CHECK (@"menu-state-replaced", QuirkProbeSyncRuns == 1 && [item state] == NSOffState && fresh != item && freshState == NSOffState,
+                  @"the action puts a new item in the app's item's place, then toggles the sender: ran %ld; old %@, new %@ (want both off)",
+                  (long)QuirkProbeSyncRuns, QuirkProbeStateName ([item state]), fresh != nil ? QuirkProbeStateName (freshState) : @"missing");
+      while ((index = [[NSApp mainMenu] indexOfItemWithTitle: @"Sync replace"]) >= 0)
+        [[NSApp mainMenu] removeItemAtIndex: index];
+    }
+  }
+
+  item = QuirkProbeSyncItem (@"Sync child", @selector(syncToggleSender:), NSOffState);
+  state = [self syncCase: item parent: @"Sync menu" cancel: NO window: window button: button];
+  SYNC_CHECK (@"menu-state-nested", QuirkProbeSyncRuns == 1 && state == NSOnState,
+              @"a submenu's item toggled through ☰'s submenu: ran %ld; the app's item is %@ (want on)",
+              (long)QuirkProbeSyncRuns, QuirkProbeStateName (state));
+  /* Lifetime (lead #8616383): mouse, a second opening before the chosen
+     item runs, and a chosen item that never runs. After each, the copy's
+     link must be gone without waiting for the next opening. */
+  {
+    BOOL outlived;
+
+    QuirkProbeSyncMode = 1;
+    item = QuirkProbeSyncItem (@"Sync click", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    SYNC_CHECK (@"menu-state-click", runs == 1 && state == NSOnState,
+                @"a click on the row, whose action toggles its sender: ran %ld; the app's item is %@ (want on)",
+                (long)runs, QuirkProbeStateName (state));
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-click-cleanup", QuirkProbeSyncCopy != nil && outlived == NO,
+                @"after the click, an old copy's will/did-send still reaches the app's item: %@ (want no)",
+                outlived ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 0;
+    item = QuirkProbeSyncItem (@"Sync after click", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    SYNC_CHECK (@"menu-state-after-click", QuirkProbeSyncRuns == 1 && state == NSOnState,
+                @"control: Return after the click case: ran %ld; the app's item is %@ (want on); link live as ☰ closed: %@",
+                (long)QuirkProbeSyncRuns, QuirkProbeStateName (state), QuirkProbeSyncPendingLive ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 2;
+    item = QuirkProbeSyncItem (@"Sync reopen", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    SYNC_CHECK (@"menu-state-second-opening", runs == 1 && state == NSOnState && QuirkProbeSyncSecondSeen,
+                @"Return, then ☰ opened again before the chosen item ran: link live as the first ☰ closed: %@; second ☰ seen %@; ran %ld; the app's item is %@ (want on)",
+                QuirkProbeSyncPendingLive ? @"yes" : @"no", QuirkProbeSyncSecondSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state));
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-second-opening-cleanup", QuirkProbeSyncCopy != nil && outlived == NO,
+                @"after both openings, the first copy's will/did-send still reaches the app's item: %@ (want no)",
+                outlived ? @"yes" : @"no");
+
+    QuirkProbeSyncMode = 3;
+    item = QuirkProbeSyncItem (@"Sync never", @selector(syncToggleSender:), NSOffState);
+    state = [self syncCase: item parent: nil cancel: NO window: window button: button];
+    runs = QuirkProbeSyncRuns;
+    outlived = QuirkProbeSyncAfterLive;
+    SYNC_CHECK (@"menu-state-never-runs-cleanup", runs == 0 && state == NSOffState && QuirkProbeSyncCopy != nil && outlived == NO,
+                @"Return, then the queued run cancelled: ran %ld (want 0); the app's item is %@ (want off); link live as ☰ closed: %@; its copy's will/did-send still reaches it after: %@ (want no)",
+                (long)runs, QuirkProbeStateName (state), QuirkProbeSyncPendingLive ? @"yes" : @"no", outlived ? @"yes" : @"no");
+    QuirkProbeSyncMode = 0;
+    DESTROY (QuirkProbeSyncCopy);
+  }
+  [self checkPrimaryMenuLiveState: window button: button];
+  [self checkPrimaryMenuDeep: window button: button];
+#undef SYNC_CHECK
+
+  DESTROY (QuirkProbeSyncOriginal);
+  [window orderOut: nil];
+}
+
+- (void) syncReopenInspect: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Sync toggle");
+
+  QuirkProbeKeysMenuSeen = (view != nil);
+  if (view != nil)
+    QuirkProbeClassifyTick (view, @"Sync toggle");
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+
+/* Goal 3088: a context menu's item chosen with Return runs through the
+   same queued run as ☰'s, with no ☰ links. A right click opens the menu,
+   Down keys reach "Ctx toggle", Return chooses it. The item (the app's
+   own; context menus aren't copies) is the sender: its action toggles it
+   once, and the queued run lets it go: its retain count is back where it
+   was. A second case cancels the queued run: nothing runs, and the count
+   is back too. */
+static NSInteger QuirkProbeCtxIndex = 0;
+static NSUInteger QuirkProbeCtxPending = 0;   /* the count while the run is queued */
+
+- (void) ctxChoose: (NSTimer *)timer
+{
+  NSMenu *menu = [timer userInfo];
+  NSInteger k;
+
+  for (k = 0; k <= QuirkProbeCtxIndex; k++)
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  QuirkProbePostKey (@"\r", 36);
+  QuirkProbeKeysMenuSeen = [[[menu menuRepresentation] window] isVisible];
+}
+
+- (void) ctxFallback: (NSTimer *)timer
+{
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+/* Returns the item's retain count once all has run; *runs, *state and
+   *before (the count before opening) filled in. */
+- (NSUInteger) ctxCaseIn: (NSWindow *)window cancel: (BOOL)cancel
+                    runs: (NSInteger *)runs state: (NSInteger *)state before: (NSUInteger *)before
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Context"]);
+  NSMenuItem *item;
+  NSPoint point = NSMakePoint (200, 150);
+  NSEvent *press = [NSEvent mouseEventWithType: NSRightMouseDown location: point modifierFlags: 0 timestamp: 0
+                                  windowNumber: [window windowNumber] context: nil eventNumber: 0
+                                    clickCount: 1 pressure: 1];
+  NSTimer *step, *fallback;
+  NSUInteger after;
+
+  [menu addItemWithTitle: @"Ctx first" action: @selector(syncNothing:) keyEquivalent: @""];
+  item = [menu addItemWithTitle: @"Ctx toggle" action: @selector(syncToggleSender:) keyEquivalent: @""];
+  [[menu itemAtIndex: 0] setTarget: self];
+  [item setTarget: self];
+  [item setState: NSOnState];
+  [item setState: NSOffState];
+  RETAIN (item);   /* ours, so it outlives the menu for the count */
+  QuirkProbeCtxIndex = 1;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeKeysMenuSeen = NO;
+  QuirkProbeDropStaleKeys ();
+  *before = [item retainCount];
+  step = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(ctxChoose:) userInfo: menu repeats: NO];
+  fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(ctxFallback:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: step forMode: NSEventTrackingRunLoopMode];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [NSMenu popUpContextMenu: menu withEvent: press forView: [window contentView]];
+  [step invalidate];
+  [fallback invalidate];
+  QuirkProbeCtxPending = [item retainCount];
+  if (cancel)
+    {
+      Class runner = NSClassFromString (@"GnomeThemeMenuEscape");
+
+      if (runner != Nil)
+        [[NSRunLoop currentRunLoop] cancelPerformSelectorsWithTarget: runner];
+    }
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  *runs = QuirkProbeSyncRuns;
+  *state = [item state];
+  after = [item retainCount];
+  RELEASE (item);
+  return after;
+}
+
+
+/* Goal 3088: the app changes an item's state while ☰ shows its copy
+   (a model change, a timer). The open copy should show it: its state and
+   the drawn mark. Then Return toggles the copy from the new state, and
+   the app's item follows. */
+static NSString *QuirkProbeLiveSeen = nil;
+
+- (void) syncLiveChange: (NSTimer *)timer
+{
+  [QuirkProbeSyncOriginal setState: NSOnState];
+  [self after: 0.3 perform: @selector(syncLiveInspect:) mode: NSEventTrackingRunLoopMode];
+}
+
+- (void) syncLiveInspect: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (QuirkProbeSyncTitle);
+  NSInteger index = view != nil ? [[view menu] indexOfItemWithTitle: QuirkProbeSyncTitle] : -1;
+
+  if (view == nil)
+    {
+      ASSIGN (QuirkProbeLiveSeen, @"menu not seen");
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+      return;
+    }
+  [view displayIfNeeded];
+  [[view window] displayIfNeeded];
+  QuirkProbeClassifyTick (view, QuirkProbeSyncTitle);
+  ASSIGN (QuirkProbeLiveSeen, ([NSString stringWithFormat: @"copy state %@; drawn %@",
+    QuirkProbeStateName ([(NSMenuItem *)[[view menu] itemAtIndex: index] state]),
+    [QuirkProbeTickRows objectForKey: QuirkProbeSyncTitle]]));
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) checkPrimaryMenuLiveState: (NSWindow *)window button: (NSView *)button
+{
+  NSMenuItem *item = QuirkProbeSyncItem (@"Sync live", @selector(syncToggleSender:), NSOffState);
+  long accent = 0, dark = 0, magenta = 0;
+  NSRange drawn;
+  NSInteger state;
+
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  ASSIGN (QuirkProbeLiveSeen, @"not inspected");
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncLiveChange:)];
+  QuirkProbeDispatchQueued ();
+  drawn = [QuirkProbeLiveSeen rangeOfString: @"drawn accent "];
+  if (drawn.location != NSNotFound)
+    sscanf ([[QuirkProbeLiveSeen substringFromIndex: drawn.location + 6] UTF8String],
+            "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+  [self record: ([QuirkProbeLiveSeen hasPrefix: @"copy state on"] && accent >= 4 && dark == 0)
+          name: @"menu-state-live-refresh"
+        detail: [NSString stringWithFormat: @"the app turned its item on while ☰ was open: want the copy on with the accent tick: %@",
+                          QuirkProbeLiveSeen]];
+  [[NSApp mainMenu] removeItem: item];
+
+  /* After a change while open, Return toggles from the new state. */
+  item = QuirkProbeSyncItem (@"Sync live toggle", @selector(syncToggleSender:), NSOffState);
+  [[NSApp mainMenu] addItem: item];
+  ASSIGN (QuirkProbeSyncOriginal, item);
+  ASSIGN (QuirkProbeSyncTitle, [item title]);
+  DESTROY (QuirkProbeSyncParent);
+  QuirkProbeSyncCancel = NO;
+  QuirkProbeSyncMode = 0;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(syncLiveThenChoose:)];
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  state = [item state];
+  [self record: (QuirkProbeSyncRuns == 1 && state == NSOffState)
+          name: @"menu-state-live-then-toggle"
+        detail: [NSString stringWithFormat: @"the app turned its item on while ☰ was open, then Return on it (the action toggles its sender): ran %ld; the app's item is %@ (want off)",
+                          (long)QuirkProbeSyncRuns, QuirkProbeStateName (state)]];
+  [[NSApp mainMenu] removeItem: item];
+  DESTROY (QuirkProbeSyncOriginal);
+}
+
+- (void) syncLiveThenChoose: (NSTimer *)timer
+{
+  [QuirkProbeSyncOriginal setState: NSOnState];
+  [self after: 0.2 perform: @selector(syncChoose:) mode: NSEventTrackingRunLoopMode];
+}
+
+
+/* Goal 3088 stretch: three levels of submenus in ☰, keys only. Deep >
+   A1, A2 > B1, B2 > C1, C2, C3. Down to Deep, then Right, Down, Right,
+   Down, Right, Down, Left, Left, Left, Escape; after each key, the
+   deepest open level and its highlighted row. Want: Deep@0, A1@1, A2@1,
+   B1@2, B2@2, C1@3, C2@3, B2@2, A2@1, Deep@0, then closed by Escape. */
+static NSMutableArray *QuirkProbeDeepSteps = nil;
+static NSInteger QuirkProbeDeepStep = 0;
+
+static NSString *
+QuirkProbeDeepNow (void)
+{
+  NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Deep");
+  NSMenu *menu = [view menu];
+  NSString *now = @"closed";
+  NSInteger level = 0;
+
+  while (menu != nil && [[[menu menuRepresentation] window] isVisible])
+    {
+      NSInteger index = [[menu menuRepresentation] highlightedItemIndex];
+
+      if (index >= 0)
+        now = [NSString stringWithFormat: @"%@@%ld", [(NSMenuItem *)[menu itemAtIndex: index] title], (long)level];
+      menu = [menu attachedMenu];
+      level++;
+    }
+  return now;
+}
+
+- (void) deepTick: (NSTimer *)timer
+{
+  /* Keys in order; the first is reaching Deep (from nothing: Down once per
+     usable row up to it). */
+  NSString *keys[] = { nil, @"R", @"D", @"R", @"D", @"R", @"D", @"L", @"L", @"L", @"E" };
+  NSInteger count = sizeof (keys) / sizeof (keys[0]);
+
+  if (QuirkProbeDeepStep > 0)
+    [QuirkProbeDeepSteps addObject: QuirkProbeDeepNow ()];
+  if (QuirkProbeDeepStep >= count)
+    {
+      [timer invalidate];
+      return;
+    }
+  if (QuirkProbeDeepStep == 0)
+    {
+      NSMenuView *view = QuirkProbeVisibleMenuViewWithItem (@"Deep");
+      NSInteger index = [[view menu] indexOfItemWithTitle: @"Deep"], k;
+
+      QuirkProbeKeysMenuSeen = (view != nil);
+      for (k = 0; view != nil && k <= index; k++)
+        {
+          NSMenuItem *row = (NSMenuItem *)[[view menu] itemAtIndex: k];
+
+          if ([row isSeparatorItem] == NO && [row isEnabled])
+            QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+        }
+    }
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"R"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSRightArrowFunctionKey], 114);
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"L"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSLeftArrowFunctionKey], 113);
+  else if ([keys[QuirkProbeDeepStep] isEqualToString: @"D"])
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+  else
+    QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+  QuirkProbeDeepStep++;
+}
+
+- (void) deepStart: (NSTimer *)timer
+{
+  NSTimer *ticker = [NSTimer timerWithTimeInterval: 0.3 target: self selector: @selector(deepTick:)
+                                          userInfo: nil repeats: YES];
+
+  [[NSRunLoop currentRunLoop] addTimer: ticker forMode: NSEventTrackingRunLoopMode];
+  [self deepTick: ticker];
+}
+
+static NSMenu *
+QuirkProbeDeepMenu (NSString *title, NSArray *rows, NSMenu *last, id target)
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: title]);
+  NSUInteger i;
+
+  for (i = 0; i < [rows count]; i++)
+    {
+      NSMenuItem *row = [menu addItemWithTitle: [rows objectAtIndex: i] action: @selector(syncNothing:) keyEquivalent: @""];
+
+      [row setTarget: target];
+      if (last != nil && i == [rows count] - 1)
+        [menu setSubmenu: last forItem: row];
+    }
+  return menu;
+}
+
+- (void) checkPrimaryMenuDeep: (NSWindow *)window button: (NSView *)button
+{
+  NSMenu *c = QuirkProbeDeepMenu (@"B2", [NSArray arrayWithObjects: @"C1", @"C2", @"C3", nil], nil, self);
+  NSMenu *b = QuirkProbeDeepMenu (@"A2", [NSArray arrayWithObjects: @"B1", @"B2", nil], c, self);
+  NSMenu *a = QuirkProbeDeepMenu (@"Deep", [NSArray arrayWithObjects: @"A1", @"A2", nil], b, self);
+  NSMenuItem *deep = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Deep" action: NULL keyEquivalent: @""]);
+  /* After Escape tracking has ended and the tick no longer runs: that
+     it closed is QuirkProbeEscapeNeededClick. */
+  NSString *want = @"Deep@0 A1@1 A2@1 B1@2 B2@2 C1@3 C2@3 B2@2 A2@1 Deep@0";
+  NSString *got;
+
+  [deep setSubmenu: a];
+  [[NSApp mainMenu] addItem: deep];
+  ASSIGN (QuirkProbeDeepSteps, [NSMutableArray array]);
+  QuirkProbeDeepStep = 0;
+  QuirkProbeSyncRuns = 0;
+  QuirkProbeDropStaleKeys ();
+  QuirkProbeKeysFallback = 6.0;
+  [self keysOpenMenuOf: button in: window then: @selector(deepStart:)];
+  QuirkProbeKeysFallback = 1.5;
+  QuirkProbeDispatchQueued ();
+  [[NSApp mainMenu] removeItem: deep];
+  got = [QuirkProbeDeepSteps componentsJoinedByString: @" "];
+  [self record: ([got isEqualToString: want] && QuirkProbeSyncRuns == 0 && QuirkProbeEscapeNeededClick == NO)
+          name: @"menu-deep-keys"
+        detail: [NSString stringWithFormat: @"keys only through 3 submenu levels: want \"%@\", got \"%@\"; ran %ld (want 0); Escape closed it: %@",
+                          want, got, (long)QuirkProbeSyncRuns, QuirkProbeEscapeNeededClick ? @"no" : @"yes"]];
+}
+
+- (void) checkContextMenuReturn
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (100, 200, 420, 300) title: @"QuirkProbe Context Return"];
+  NSInteger runs, state;
+  NSUInteger before, after;
+
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+
+  after = [self ctxCaseIn: window cancel: NO runs: &runs state: &state before: &before];
+  [self record: (QuirkProbeKeysMenuSeen && runs == 1 && state == NSOnState && after == before)
+          name: @"context-return-runs"
+        detail: [NSString stringWithFormat: @"menu seen %@; Return on a context menu row whose action toggles its sender: ran %ld (want 1); the item is %@ (want on); retain count %lu before, %lu while queued, %lu after (want before = after)",
+                          QuirkProbeKeysMenuSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state),
+                          (unsigned long)before, (unsigned long)QuirkProbeCtxPending, (unsigned long)after]];
+
+  after = [self ctxCaseIn: window cancel: YES runs: &runs state: &state before: &before];
+  [self record: (QuirkProbeKeysMenuSeen && runs == 0 && state == NSOffState && after == before)
+          name: @"context-return-cancelled"
+        detail: [NSString stringWithFormat: @"menu seen %@; Return, then the queued run cancelled: ran %ld (want 0); the item is %@ (want off); retain count %lu before, %lu while queued, %lu after (want before = after)",
+                          QuirkProbeKeysMenuSeen ? @"yes" : @"no", (long)runs, QuirkProbeStateName (state),
+                          (unsigned long)before, (unsigned long)QuirkProbeCtxPending, (unsigned long)after]];
+  [window orderOut: nil];
+}
+
+- (void) checkPrimaryMenuTickStates
+{
+  NSMenu *mainMenu = [NSApp mainMenu];
+  NSMenuItem *state, *offimg, *toggle;
+  NSWindow *window;
+  NSView *button;
+  NSInteger want[3] = { NSMixedState, NSOnState, NSOffState };
+  NSMutableArray *seen = [NSMutableArray array];
+  BOOL transitions = YES, offOK, liveCopyKept;
+  int i;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-tick-states" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  state = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick state" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  offimg = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick offimg" action: @selector(noteMenuTick:) keyEquivalent: @""]);
+  toggle = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: @"Tick toggle" action: @selector(toggleMenuTick:) keyEquivalent: @""]);
+  [offimg setOffStateImage: [self magentaImage]];
+  /* On, then off: libs-gui draws a state column only for an item whose
+     state has changed (-changesState), in any menu. */
+  [offimg setState: NSOnState];
+  [offimg setState: NSOffState];
+  [toggle setState: NSOffState];
+  [mainMenu addItem: state];
+  [mainMenu addItem: offimg];
+  [mainMenu addItem: toggle];
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Tick States"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [mainMenu removeItem: state];
+      [mainMenu removeItem: offimg];
+      [mainMenu removeItem: toggle];
+      [window orderOut: nil];
+      [self skip: @"menu-tick-states" detail: @"no ☰ in the window"];
+      return;
+    }
+
+  /* Mixed, on, off: ☰ opened after each. */
+  for (i = 0; i < 3; i++)
+    {
+      NSString *found;
+      NSInteger accent = 0, dark = 0, magenta = 0;
+
+      [state setState: want[i]];
+      ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+      QuirkProbeDropStaleKeys ();
+      [self keysOpenMenuOf: button in: window then: @selector(ticksInspectOne:)];
+      QuirkProbeDispatchQueued ();
+      found = [QuirkProbeTickRows objectForKey: @"Tick state"];
+      if (found != nil)
+        sscanf ([found UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+      [seen addObject: [NSString stringWithFormat: @"%@: %@", i == 0 ? @"mixed" : (i == 1 ? @"on" : @"off"),
+        found != nil ? found : @"not shown"]];
+      if (found == nil || dark > 0 || magenta > 0
+        || (want[i] == NSOffState ? accent > 0 : accent < 4))
+        transitions = NO;
+      if (i == 2)
+        {
+          NSString *off = [QuirkProbeTickRows objectForKey: @"Tick offimg"];
+
+          magenta = 0;
+          if (off != nil)
+            sscanf ([off UTF8String], "accent %ld, dark %ld, magenta %ld", &accent, &dark, &magenta);
+          offOK = (off != nil && magenta >= 10);
+          [self record: offOK name: @"menu-tick-off-image"
+                detail: [NSString stringWithFormat: @"an off item with the app's own off image (magenta): want it shown in ☰: %@",
+                  off != nil ? off : @"not shown"]];
+        }
+    }
+  [self record: transitions name: @"menu-tick-transitions"
+        detail: [NSString stringWithFormat: @"set mixed, on, off, ☰ opened after each: want the accent dash, the accent tick, nothing: %@",
+          [seen componentsJoinedByString: @"; "]]];
+
+  /* While open: the original turned off. */
+  [state setState: NSOnState];
+  ASSIGN (QuirkProbeTickLive, state);
+  DESTROY (QuirkProbeTickLiveSeen);
+  ASSIGN (QuirkProbeTickRows, [NSMutableDictionary dictionary]);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksChangeWhileOpen:)];
+  QuirkProbeDispatchQueued ();
+  liveCopyKept = (QuirkProbeTickLiveSeen != nil);
+  /* Recorded, not judged: GNUstep has no live binding from an item to its
+     copy; the next opening shows the new state (menu-tick-transitions). */
+  [self known: @"menu-tick-change-while-open"
+       detail: [NSString stringWithFormat: @"the app turned the original off while ☰ was open; the open copy: %@",
+         liveCopyKept ? QuirkProbeTickLiveSeen : @"not seen"]];
+  DESTROY (QuirkProbeTickLive);
+
+  /* Return on a row whose action toggles its sender. */
+  QuirkProbeTickToggles = 0;
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksChooseToggle:)];
+  QuirkProbeDispatchQueued ();
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  [self record: (QuirkProbeTickToggles == 1 && [toggle state] == NSOnState) name: @"menu-tick-toggle-sender"
+        detail: [NSString stringWithFormat: @"Return on a ☰ row whose action toggles [sender state]: action ran %ld time(s); the app's own item is now %@ (want on)",
+          (long)QuirkProbeTickToggles, [toggle state] == NSOnState ? @"on" : ([toggle state] == NSMixedState ? @"mixed" : @"off")]];
+
+  /* Stretch: the highlight across a state change. */
+  [state setState: NSOnState];
+  DESTROY (QuirkProbeTickHighlightAfter);
+  QuirkProbeDropStaleKeys ();
+  [self keysOpenMenuOf: button in: window then: @selector(ticksStateKeepsHighlight:)];
+  QuirkProbeDispatchQueued ();
+  {
+    NSInteger before = -9, after = -9;
+
+    if (QuirkProbeTickHighlightAfter != nil)
+      sscanf ([QuirkProbeTickHighlightAfter UTF8String], "row %ld highlighted, %ld", &before, &after);
+    [self record: (QuirkProbeTickHighlightAfter != nil && before >= 0 && after == before) name: @"menu-tick-state-keeps-highlight"
+          detail: [NSString stringWithFormat: @"want the keys' row still highlighted after its state changes while ☰ is open: %@",
+            QuirkProbeTickHighlightAfter != nil ? QuirkProbeTickHighlightAfter : @"menu not seen"]];
+  }
+
+  [mainMenu removeItem: state];
+  [mainMenu removeItem: offimg];
+  [mainMenu removeItem: toggle];
+  [window orderOut: nil];
+}
+
+
+- (void) checkMenuKeys
+{
+  NSWindow *window;
+  NSTextField *field;
+  NSView *button;
+  BOOL needed;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: @"menu-keys" detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  window = [self windowWithFrame: NSMakeRect (100, 200, 420, 220) title: @"QuirkProbe Menu Keys"];
+  field = AUTORELEASE ([[NSTextField alloc] initWithFrame: NSMakeRect (20, 20, 200, 26)]);
+  [[window contentView] addSubview: field];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  if (button == nil)
+    {
+      [self skip: @"menu-keys" detail: @"no ☰ in the window"];
+      [window orderOut: nil];
+      return;
+    }
+  QuirkProbeDropStaleKeys ();
+
+  /* Positive control: Escape alone closes it. */
+  [window makeFirstResponder: field];
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysEscapeOnly:)];
+  QuirkProbeDispatchQueued ();
+  if (QuirkProbeKeysMenuSeen == NO)
+    [self fail: @"menu-escape-alone" detail: @"no menu showing 0.3 s into tracking"];
+  else if (needed)
+    [self fail: @"menu-escape-alone" detail: @"Escape alone didn't close it (closed by a click)"];
+  else
+    [self pass: @"menu-escape-alone" detail: @"Escape closed it"];
+
+  /* K1: Down, then Escape. */
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysDownThenEscape:)];
+  QuirkProbeDispatchQueued ();
+  if (QuirkProbeKeysMenuSeen == NO)
+    [self fail: @"menu-escape-after-key" detail: @"no menu showing 0.3 s into tracking"];
+  else if (needed)
+    [self fail: @"menu-escape-after-key" detail: @"Down, then Escape: still open (closed by a click)"];
+  else
+    [self pass: @"menu-escape-after-key" detail: @"Down, then Escape: closed"];
+
+  /* K2: a letter typed into the open menu doesn't reach the field after. */
+  [window makeFirstResponder: field];
+  [field setStringValue: @""];
+  needed = [self keysOpenMenuOf: button in: window then: @selector(keysLetterThenEscape:)];
+  QuirkProbeDispatchQueued ();
+  {
+    NSText *editor = [window fieldEditor: NO forObject: field];
+    NSString *text = ([window firstResponder] == editor && editor != nil) ? [editor string] : [field stringValue];
+    NSString *detail = [NSString stringWithFormat: @"x, then Escape (%@); the field has \"%@\" after",
+      needed ? @"closed by a click" : @"closed", text];
+
+    if ([text rangeOfString: @"x"].location != NSNotFound)
+      [self fail: @"menu-keys-stay-in-menu" detail: detail];
+    else
+      [self pass: @"menu-keys-stay-in-menu" detail: detail];
+  }
+
+  /* A click on ☰ through the window (as a real one comes) leaves the
+     keys in the field being edited. */
+  {
+    NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+    NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+    NSTimer *step, *fallback;
+    NSText *editor;
+    id responder;
+
+    [window makeFirstResponder: field];
+    editor = [window fieldEditor: NO forObject: field];
+    [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+             atStart: NO];
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    /* As the application's loop takes it: fetched (so it's the current
+       event), then sent. */
+    [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1]
+             atStart: YES];
+    [NSApp sendEvent: [NSApp nextEventMatchingMask: NSLeftMouseDownMask untilDate: [NSDate distantPast]
+                                            inMode: NSDefaultRunLoopMode dequeue: YES]];
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDispatchQueued ();
+    responder = [window firstResponder];
+    if (QuirkProbeKeysMenuSeen && editor != nil && responder == editor)
+      [self pass: @"menu-click-keeps-field-focus" detail: @"menu shown; the field editor still has the keys"];
+    else
+      [self fail: @"menu-click-keeps-field-focus" detail: [NSString stringWithFormat: @"menu %@; keys with %@ (field editor %@)",
+        QuirkProbeKeysMenuSeen ? @"shown" : @"not shown", NSStringFromClass ([responder class]),
+        responder == editor ? @"yes" : @"no"]];
+  }
+
+  /* A1: ☰ takes the keys, and Space opens it. */
+  {
+    BOOL took = [window makeFirstResponder: button];
+    NSString *chars = @" ";
+    NSTimer *step, *fallback;
+    NSString *detail;
+
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    if (took)
+      {
+        [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                          timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                         characters: chars charactersIgnoringModifiers: chars
+                                          isARepeat: NO keyCode: 65]];
+      }
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDropStaleKeys ();
+    detail = [NSString stringWithFormat: @"makeFirstResponder: %@ (accepts: %@); Space: %@",
+      took ? @"YES" : @"NO", [button acceptsFirstResponder] ? @"YES" : @"NO",
+      took ? (QuirkProbeKeysMenuSeen ? @"menu shown" : @"no menu") : @"not sent"];
+    if (took && QuirkProbeKeysMenuSeen)
+      [self pass: @"menu-button-keyboard" detail: detail];
+    else
+      [self fail: @"menu-button-keyboard" detail: detail];
+  }
+
+  /* F10 opens the primary menu, as in GNOME apps, from the field. */
+  {
+    NSString *f10 = [NSString stringWithFormat: @"%C", (unichar)NSF10FunctionKey];
+    NSTimer *step, *fallback;
+
+    [window makeFirstResponder: field];
+    QuirkProbeEscapeNeededClick = NO;
+    QuirkProbeKeysMenuSeen = NO;
+    step = [self after: 0.3 perform: @selector(keysEscapeOnly:) mode: NSEventTrackingRunLoopMode];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+    [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: NSFunctionKeyMask
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                     characters: f10 charactersIgnoringModifiers: f10
+                                      isARepeat: NO keyCode: 76]];
+    [fallback invalidate];
+    [step invalidate];
+    QuirkProbeDropStaleKeys ();
+    if (QuirkProbeKeysMenuSeen)
+      [self pass: @"menu-f10-opens" detail: [NSString stringWithFormat: @"F10: menu shown; %@",
+        QuirkProbeEscapeNeededClick ? @"Escape didn't close it" : @"Escape closed it"]];
+    else
+      [self fail: @"menu-f10-opens" detail: @"F10 from the field: no menu"];
+  }
+  [window orderOut: nil];
+}
+
+/* Where a point of a view's bounds falls in a bitmap cached from `cached`
+   (in the view's coordinates): both axes go through the cached rect and
+   the bitmap's own size, so at a scale factor (a bitmap in device pixels)
+   a point lands on its pixel, and the y axis is read from the top as
+   -getPixel:atX:y: counts it, whatever the view's orientation. Fractions
+   round down to the pixel containing the point; out of range clamps. */
+static void
+QuirkProbeViewPointToPixel (NSView *view, NSBitmapImageRep *rep, NSRect cached,
+                            NSPoint point, NSInteger *px, NSInteger *py)
+{
+  CGFloat sx = (NSWidth (cached) > 0.0) ? [rep pixelsWide] / NSWidth (cached) : 1.0;
+  CGFloat sy = (NSHeight (cached) > 0.0) ? [rep pixelsHigh] / NSHeight (cached) : 1.0;
+  CGFloat fromTop = [view isFlipped] ? (point.y - NSMinY (cached)) : (NSMaxY (cached) - point.y);
+  NSInteger x = (NSInteger)floor ((point.x - NSMinX (cached)) * sx);
+  NSInteger y = (NSInteger)floor (fromTop * sy);
+
+  *px = MAX (0, MIN (x, [rep pixelsWide] - 1));
+  *py = MAX (0, MIN (y, [rep pixelsHigh] - 1));
+}
+
+/* Diagnostics of the last QuirkProbePopUpRowState call: the old reading
+   (view points used as pixels) and the converted one, side by side. */
+static NSString *QuirkProbePopUpRowSampleNote = nil;
+
+/* Overnight #653 (F-M1): arrows in an open pop-up skip what can't be
+   chosen (a disabled item, a separator), as GTK does, so the keyboard's
+   row is never one drawn as nothing. Whether `index`'s row is drawn
+   differently from `reference`'s, 6pt in from the left at mid height. */
+static NSString *
+QuirkProbePopUpRowState (NSMenuView *menuView, NSInteger index, NSInteger reference)
+{
+  NSBitmapImageRep *rep;
+  NSRect bounds, row, ref;
+  NSUInteger here[3], there[3], oldHere[3], oldThere[3];
+  NSInteger y, yRef, hx, hy, rx, ry;
+  NSString *state, *oldState;
+
+  if (index < 0 || index >= [[menuView menu] numberOfItems])
+    {
+      ASSIGN (QuirkProbePopUpRowSampleNote, @"no row");
+      return @"none";
+    }
+  [menuView display];
+  rep = QuirkProbeRender (menuView);
+  bounds = [menuView bounds];
+  row = [menuView rectOfItemAtIndex: index];
+  ref = [menuView rectOfItemAtIndex: reference];
+
+  /* The old reading, kept for comparison: view points used as pixels. */
+  y = [menuView isFlipped] ? (NSInteger)NSMidY (row) : (NSInteger)(NSHeight (bounds) - NSMidY (row));
+  yRef = [menuView isFlipped] ? (NSInteger)NSMidY (ref) : (NSInteger)(NSHeight (bounds) - NSMidY (ref));
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (row) + 6, y, oldHere);
+  QuirkProbePixelAt (rep, (NSInteger)NSMinX (ref) + 6, yRef, oldThere);
+  oldState = (oldHere[0] != oldThere[0] || oldHere[1] != oldThere[1] || oldHere[2] != oldThere[2])
+    ? @"filled" : @"plain";
+
+  /* The same points of the view, mapped into the bitmap. */
+  QuirkProbeViewPointToPixel (menuView, rep, bounds, NSMakePoint (NSMinX (row) + 6.0, NSMidY (row)), &hx, &hy);
+  QuirkProbeViewPointToPixel (menuView, rep, bounds, NSMakePoint (NSMinX (ref) + 6.0, NSMidY (ref)), &rx, &ry);
+  QuirkProbePixelAt (rep, hx, hy, here);
+  QuirkProbePixelAt (rep, rx, ry, there);
+  state = (here[0] != there[0] || here[1] != there[1] || here[2] != there[2]) ? @"filled" : @"plain";
+
+  ASSIGN (QuirkProbePopUpRowSampleNote,
+          ([NSString stringWithFormat:
+             @"[bitmap %ldx%ld for %gx%g; old (%ld,%ld)#%02lx%02lx%02lx vs (%ld,%ld)#%02lx%02lx%02lx %@; "
+             @"mapped (%ld,%ld)#%02lx%02lx%02lx vs (%ld,%ld)#%02lx%02lx%02lx %@]",
+             (long)[rep pixelsWide], (long)[rep pixelsHigh], NSWidth (bounds), NSHeight (bounds),
+             (long)(NSInteger)NSMinX (row) + 6, (long)y, (unsigned long)oldHere[0], (unsigned long)oldHere[1], (unsigned long)oldHere[2],
+             (long)(NSInteger)NSMinX (ref) + 6, (long)yRef, (unsigned long)oldThere[0], (unsigned long)oldThere[1], (unsigned long)oldThere[2],
+             oldState,
+             (long)hx, (long)hy, (unsigned long)here[0], (unsigned long)here[1], (unsigned long)here[2],
+             (long)rx, (long)ry, (unsigned long)there[0], (unsigned long)there[1], (unsigned long)there[2],
+             state]));
+  return state;
+}
+
+- (void) checkPopUpKeys
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Keys"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSMenuView *menuView;
+  NSMutableArray *steps = [NSMutableArray array];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+  NSArray *keys;
+  NSEnumerator *e;
+  NSString *key;
+  NSMutableArray *samples = [NSMutableArray array];
+  NSString *lit, *unlitRow, *noneLit;
+  BOOL invisible = NO, unusable = NO;
+  NSInteger index;
+
+  [popUp setAutoenablesItems: NO];
+  [popUp addItemsWithTitles: [NSArray arrayWithObjects: @"Alpha", @"Bravo", @"Delta", @"Echo", nil]];
+  [[popUp itemAtIndex: 1] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 2];
+  [[popUp itemAtIndex: 4] setEnabled: NO];   /* Echo, last */
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  /* Opened by Space, as a user would; no tracking loop runs. */
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @" "
+                charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+  menuView = [[popUp menu] menuRepresentation];
+  if ([[menuView window] isVisible] == NO)
+    {
+      [self skip: @"popup-keys-skip-unusable" detail: @"Space didn't open the pop-up"];
+      [self skip: @"popup-keys-highlight-controls" detail: @"Space didn't open the pop-up"];
+      [window orderOut: nil];
+      return;
+    }
+  /* Controls for the row reading, so a sampler that always reads
+     "filled" (or never does) can't pass: with no row highlighted, Alpha
+     reads like Delta; with Alpha highlighted, Alpha reads filled and
+     Bravo (disabled, not highlighted) reads like Delta. */
+  [menuView setHighlightedItemIndex: -1];
+  noneLit = QuirkProbePopUpRowState (menuView, 0, 3);
+  [samples addObject: [NSString stringWithFormat: @"none lit: Alpha %@ %@", noneLit, QuirkProbePopUpRowSampleNote]];
+  [menuView setHighlightedItemIndex: 0];
+  unlitRow = QuirkProbePopUpRowState (menuView, 1, 3);
+  [samples addObject: [NSString stringWithFormat: @"Alpha lit: Bravo %@ %@", unlitRow, QuirkProbePopUpRowSampleNote]];
+  /* Anchored on Alpha, whatever an earlier open left (F-M4). */
+  [menuView setHighlightedItemIndex: 0];
+  lit = QuirkProbePopUpRowState (menuView, 0, 3);
+  [samples addObject: [NSString stringWithFormat: @"Alpha lit: Alpha %@ %@", lit, QuirkProbePopUpRowSampleNote]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"none lit: Alpha %@ (want plain); Alpha lit: Bravo %@ (want plain), Alpha %@ (want filled); %@",
+      noneLit, unlitRow, lit, [samples componentsJoinedByString: @"; "]];
+
+    if ([noneLit isEqualToString: @"plain"] && [unlitRow isEqualToString: @"plain"] && [lit isEqualToString: @"filled"])
+      [self pass: @"popup-keys-highlight-controls" detail: detail];
+    else
+      [self fail: @"popup-keys-highlight-controls" detail: detail];
+  }
+  [steps addObject: [NSString stringWithFormat: @"open 0 %@", lit]];
+  keys = [NSArray arrayWithObjects: down, down, down, up, nil];
+  e = [keys objectEnumerator];
+  while ((key = [e nextObject]) != nil)
+    {
+      NSMenuItem *item;
+      NSString *state;
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: key
+                    charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]];
+      index = [menuView highlightedItemIndex];
+      item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+      state = QuirkProbePopUpRowState (menuView, index, index == 0 ? 3 : 0);
+      [samples addObject: [NSString stringWithFormat: @"%@ %ld %@ %@", key == down ? @"Down" : @"Up", (long)index, state,
+                                                     QuirkProbePopUpRowSampleNote]];
+      if (item == nil || [item isSeparatorItem] || [item isEnabled] == NO)
+        unusable = YES;
+      if ([state isEqualToString: @"filled"] == NO)
+        invisible = YES;
+      [steps addObject: [NSString stringWithFormat: @"%@ %ld %@", key == down ? @"Down" : @"Up", (long)index, state]];
+    }
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @"\e"
+                charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want Down 3, 3, 3, Up 0, each filled); closed by Escape: %@; samples: %@",
+      [steps componentsJoinedByString: @"; "], [[menuView window] isVisible] ? @"no" : @"yes",
+      [samples componentsJoinedByString: @"; "]];
+
+    if (unusable || invisible || [[menuView window] isVisible])
+      [self fail: @"popup-keys-skip-unusable" detail: detail];
+    else
+      [self pass: @"popup-keys-skip-unusable" detail: detail];
+  }
+  [window orderOut: nil];
+}
+
+/* F-M1 beyond the keyboard-opened short pop-up: (a) a long pop-up that
+   scrolls, opened by Space: Down steps over what can't be chosen and the
+   row it lands on is in view; (b) a pop-up opened by a click (its menu
+   stays open, libs-gui's tracking loop running): arrow keys arriving
+   then, through the application's event queue. */
+static NSPopUpButton *QuirkProbeMousePopUp;
+static NSMutableArray *QuirkProbeMouseSteps;
+static NSInteger QuirkProbeMouseStep;
+
+- (void) checkPopUpKeysScrolled
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Long"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSMenuView *menuView;
+  NSMutableArray *steps = [NSMutableArray array];
+  NSMutableArray *bad = [NSMutableArray array];
+  NSInteger i, presses = 0, last = 0;
+
+  [popUp setAutoenablesItems: NO];
+  for (i = 0; i < 60; i++)
+    [popUp addItemWithTitle: [NSString stringWithFormat: @"Item %ld", (long)i]];
+  /* Unusable rows past the first screenful and at the boundary. */
+  [[popUp itemAtIndex: 30] setEnabled: NO];
+  [[popUp itemAtIndex: 31] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 45];
+  /* Now 61 rows: Item 58 (row 59) disabled, Item 59 (row 60) last. */
+  [[popUp itemAtIndex: 59] setEnabled: NO];
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @" "
+                charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+  menuView = [[popUp menu] menuRepresentation];
+  if ([[menuView window] isVisible] == NO)
+    {
+      [self skip: @"popup-keys-scrolled" detail: @"Space didn't open the pop-up"];
+      [window orderOut: nil];
+      return;
+    }
+  [menuView setHighlightedItemIndex: 0];
+  /* Down until the highlight stops moving (at most 80 presses). */
+  while (presses < 80)
+    {
+      NSInteger index;
+      NSMenuItem *item;
+      NSRect row, visible;
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: down
+                    charactersIgnoringModifiers: down isARepeat: NO keyCode: 116]];
+      presses++;
+      index = [menuView highlightedItemIndex];
+      if (index == last)
+        break;
+      item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+      if (item == nil || [item isSeparatorItem] || [item isEnabled] == NO)
+        [bad addObject: [NSString stringWithFormat: @"landed on unusable row %ld", (long)index]];
+      /* In view: the row, in screen coordinates, inside the menu window's
+         frame and the screen. */
+      row = [menuView convertRect: [menuView rectOfItemAtIndex: index] toView: nil];
+      row.origin = [[menuView window] convertBaseToScreen: row.origin];
+      visible = NSIntersectionRect ([[menuView window] frame], [[[menuView window] screen] visibleFrame]);
+      if (NSContainsRect (NSInsetRect (visible, -1, -1), row) == NO)
+        [bad addObject: [NSString stringWithFormat: @"row %ld out of view (%@ not in %@)", (long)index,
+          NSStringFromRect (row), NSStringFromRect (visible)]];
+      if (index == 29 || index == 32 || index == 44 || index == 46 || index == 58 || index == 60)
+        [steps addObject: [NSString stringWithFormat: @"%ld", (long)index]];
+      last = index;
+    }
+  [steps addObject: [NSString stringWithFormat: @"stopped at %ld after %ld presses", (long)last, (long)presses]];
+  if (last != 60)
+    [bad addObject: [NSString stringWithFormat: @"stopped at %ld, wanted 60 (the last row)", (long)last]];
+  if ([steps containsObject: @"58"] == NO || [steps containsObject: @"60"] == NO)
+    [bad addObject: @"didn't pass 58 and 60"];
+  [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                               windowNumber: [window windowNumber] context: nil characters: @"\e"
+                charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+  {
+    NSString *detail = [NSString stringWithFormat: @"61 rows: 30-31 disabled, separator at 45, 59 disabled; passed %@ (want 29, 32, 44, 46, 58, 60, each in view); menu window %@",
+      [steps componentsJoinedByString: @", "], NSStringFromRect ([[menuView window] frame])];
+    if ([bad count] > 0)
+      [self fail: @"popup-keys-scrolled" detail: [NSString stringWithFormat: @"%@ [%@]", [bad componentsJoinedByString: @"; "], detail]];
+    else
+      [self pass: @"popup-keys-scrolled" detail: detail];
+  }
+  [window orderOut: nil];
+}
+
+/* Runs in the tracking loop of a click-opened pop-up: each tick posts the
+   next key to the application's queue and records where the highlight
+   went after the previous one; the last closes the menu with a click
+   outside it. */
+- (void) popUpMouseTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = [[QuirkProbeMousePopUp menu] menuRepresentation];
+  NSWindow *window = [QuirkProbeMousePopUp window];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+  NSArray *keys = [NSArray arrayWithObjects: down, down, down, up, nil];
+
+  if (QuirkProbeMouseStep > 0)
+    [QuirkProbeMouseSteps addObject: [NSString stringWithFormat: @"%@ %ld",
+      [keys objectAtIndex: QuirkProbeMouseStep - 1] == down ? @"Down" : @"Up", (long)[menuView highlightedItemIndex]]];
+  else
+    [QuirkProbeMouseSteps addObject: [NSString stringWithFormat: @"open %@ %ld",
+      [[menuView window] isVisible] ? @"shown" : @"not shown", (long)[menuView highlightedItemIndex]]];
+  if (QuirkProbeMouseStep < (NSInteger)[keys count])
+    {
+      NSString *key = [keys objectAtIndex: QuirkProbeMouseStep];
+
+      [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                     windowNumber: [[menuView window] windowNumber] context: nil characters: key
+                      charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]
+               atStart: NO];
+      QuirkProbeMouseStep++;
+      [self after: 0.2 perform: @selector(popUpMouseTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  /* Close: a click in the pop-up's window, clear of the menu. */
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+/* E3: a long pop-up opened by a click (keys through the theme's menu
+   tracking, F-M3) against the same list opened by Space (F-M1), walked
+   Down to the end and Up to the start. Rows 0 and 60 (the endpoints) are
+   disabled, 30-31 too, a separator at 45; Item 2 is selected. After each
+   key, while the menu is open (before Escape), the highlighted row must be
+   in view: inside the menu window and the screen. Each step is recorded as
+   index, plus "!" when out of view. */
+static NSMutableArray *QuirkProbeLongSteps;
+static NSInteger QuirkProbeLongStep;
+static NSInteger QuirkProbeLongOut;
+static NSInteger QuirkProbeLongKeys = 64;   /* Down this many, then Up as many */
+
+static BOOL
+QuirkProbeHighlightInView (NSMenuView *menuView, NSInteger index)
+{
+  NSRect row, visible;
+
+  if (index < 0)
+    return NO;
+  row = [menuView convertRect: [menuView rectOfItemAtIndex: index] toView: nil];
+  row.origin = [[menuView window] convertBaseToScreen: row.origin];
+  visible = NSIntersectionRect ([[menuView window] frame], [[[menuView window] screen] visibleFrame]);
+  return NSContainsRect (NSInsetRect (visible, -1, -1), row);
+}
+
+static void
+QuirkProbeLongRecord (NSMenuView *menuView)
+{
+  NSInteger index = [menuView highlightedItemIndex];
+  BOOL inView = QuirkProbeHighlightInView (menuView, index);
+
+  if (inView == NO)
+    QuirkProbeLongOut++;
+  [QuirkProbeLongSteps addObject: [NSString stringWithFormat: @"%ld%@", (long)index, inView ? @"" : @"!"]];
+}
+
+static NSPopUpButton *
+QuirkProbeLongPopUp (NSRect frame, NSInteger selected)
+{
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: frame pullsDown: NO]);
+  NSInteger i;
+
+  [popUp setAutoenablesItems: NO];
+  for (i = 0; i < 60; i++)
+    [popUp addItemWithTitle: [NSString stringWithFormat: @"Item %ld", (long)i]];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 45];
+  /* 61 rows: 0 and 60 the endpoints, both disabled; 30, 31 disabled. */
+  [[popUp itemAtIndex: 0] setEnabled: NO];
+  [[popUp itemAtIndex: 30] setEnabled: NO];
+  [[popUp itemAtIndex: 31] setEnabled: NO];
+  [[popUp itemAtIndex: 60] setEnabled: NO];
+  [popUp selectItemAtIndex: selected];
+  return popUp;
+}
+
+/* Summary of a walk: where Down stopped, where Up stopped, rows out of view. */
+static NSString *
+QuirkProbeLongSummary (NSArray *steps, NSInteger *downEnd, NSInteger *upEnd)
+{
+  NSInteger n = [steps count];
+
+  *downEnd = n > QuirkProbeLongKeys ? [[steps objectAtIndex: QuirkProbeLongKeys] integerValue] : -9;
+  *upEnd = n > 0 ? [[steps lastObject] integerValue] : -9;
+  return [NSString stringWithFormat: @"open %@; Down stopped at %ld, Up at %ld; %ld of %ld steps out of view; steps %@",
+    n > 0 ? [steps objectAtIndex: 0] : @"-", (long)*downEnd, (long)*upEnd, (long)QuirkProbeLongOut, (long)(n > 0 ? n - 1 : 0),
+    [steps componentsJoinedByString: @" "]];
+}
+
+- (void) popUpLongTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = [[QuirkProbeMousePopUp menu] menuRepresentation];
+  NSWindow *window = [QuirkProbeMousePopUp window];
+  NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+  NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+
+  QuirkProbeLongRecord (menuView);
+  if (QuirkProbeLongStep < 2 * QuirkProbeLongKeys)
+    {
+      NSString *key = QuirkProbeLongStep < QuirkProbeLongKeys ? down : up;
+
+      [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                     windowNumber: [[menuView window] windowNumber] context: nil characters: key
+                      charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]
+               atStart: NO];
+      QuirkProbeLongStep++;
+      [self after: 0.05 perform: @selector(popUpLongTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 1]
+           atStart: NO];
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: NSMakePoint (300, 10) modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+}
+
+/* One walk: by click (YES) or Space; returns the summary and sets the ends. */
+- (NSString *) popUpLongWalkByClick: (BOOL)byClick selected: (NSInteger)selected
+                            downEnd: (NSInteger *)downEnd upEnd: (NSInteger *)upEnd landedBad: (NSInteger *)bad
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160)
+                                     title: byClick ? @"QuirkProbe Long Click" : @"QuirkProbe Long Space"];
+  NSPopUpButton *popUp = QuirkProbeLongPopUp (NSMakeRect (20, 60, 200, 34), selected);
+  NSMenuView *menuView;
+  NSString *summary;
+  NSInteger i;
+
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window makeFirstResponder: popUp];
+  [window display];
+  ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+  QuirkProbeLongStep = 0;
+  QuirkProbeLongOut = 0;
+  menuView = [[popUp menu] menuRepresentation];
+  if (byClick)
+    {
+      NSRect inWindow = [popUp convertRect: [popUp bounds] toView: nil];
+      NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (NSMidX (inWindow), NSMidY (inWindow))
+                                     modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                       eventNumber: 0 clickCount: 1 pressure: 1];
+
+      QuirkProbeMousePopUp = popUp;
+      /* The real pointer where the click is: libs-gui's tracking reads it
+         (mouseLocationOutsideOfEventStream), and a pointer left elsewhere
+         by an earlier check lands on another row of the tall menu, or on
+         its autoscroll edge, which ends tracking at the release. */
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: [click locationInWindow]]
+                                  onScreen: [[window screen] screenNumber]];
+      QuirkProbeLongWarpMs = QuirkProbeWarpSettled ([window convertBaseToScreen: [click locationInWindow]]);
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: [click locationInWindow] modifierFlags: 0
+                                          timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                        eventNumber: 0 clickCount: 1 pressure: 0]
+               atStart: NO];
+      [self after: 0.3 perform: @selector(popUpLongTick:) mode: NSEventTrackingRunLoopMode];
+      [popUp mouseDown: click];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+      QuirkProbeMousePopUp = nil;
+    }
+  else
+    {
+      NSString *down = [NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey];
+      NSString *up = [NSString stringWithFormat: @"%C", (unichar)NSUpArrowFunctionKey];
+
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: @" "
+                    charactersIgnoringModifiers: @" " isARepeat: NO keyCode: 65]];
+      if ([[menuView window] isVisible] == NO)
+        {
+          [window orderOut: nil];
+          *downEnd = *upEnd = -9;
+          return @"Space didn't open the pop-up";
+        }
+      QuirkProbeLongRecord (menuView);
+      for (i = 0; i < 2 * QuirkProbeLongKeys; i++)
+        {
+          NSString *key = i < QuirkProbeLongKeys ? down : up;
+
+          [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil characters: key
+                        charactersIgnoringModifiers: key isARepeat: NO keyCode: (key == down) ? 116 : 111]];
+          QuirkProbeLongRecord (menuView);
+        }
+      [popUp keyDown: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil characters: @"\e"
+                    charactersIgnoringModifiers: @"\e" isARepeat: NO keyCode: 9]];
+    }
+  *bad = 0;
+  for (i = 1; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+    {
+      NSInteger index = [[QuirkProbeLongSteps objectAtIndex: i] integerValue];
+      NSMenuItem *item = (index >= 0 && index < [popUp numberOfItems]) ? [popUp itemAtIndex: index] : nil;
+
+      if (item != nil && ([item isSeparatorItem] || [item isEnabled] == NO))
+        (*bad)++;
+    }
+  summary = [NSString stringWithFormat: @"%@; selected after it closed %ld, menu window %@",
+    QuirkProbeLongSummary (QuirkProbeLongSteps, downEnd, upEnd), (long)[popUp indexOfSelectedItem],
+    NSStringFromRect ([[menuView window] frame])];
+  [[menuView window] orderOut: nil];
+  [window orderOut: nil];
+  return summary;
+}
+
+- (void) checkPopUpKeysLong
+{
+  int mode;
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 1);
+      NSString *name = byClick ? @"popup-keys-long-click" : @"popup-keys-long-space";
+      NSInteger downEnd, upEnd, bad = 0;
+      NSString *summary = [self popUpLongWalkByClick: byClick selected: 2 downEnd: &downEnd upEnd: &upEnd landedBad: &bad];
+      NSString *detail = [NSString stringWithFormat: @"61 rows, 0 and 60 disabled, 30-31 disabled, separator 45, Item 2 selected; want Down to stop at 59 and Up at 1, every step in view, none on an unusable row (%ld were): %@",
+        (long)bad, summary];
+
+      if ([summary hasPrefix: @"Space didn't"])
+        [self skip: name detail: summary];
+      else if (downEnd == 59 && upEnd == 1 && QuirkProbeLongOut == 0 && bad == 0)
+        [self pass: name detail: detail];
+      else
+        [self fail: name detail: detail];
+    }
+}
+
+/* Stretch: Item 50 selected, a deep row: when it opens, the highlighted
+   (or, with none, the selected) row is in view, by click and by Space. */
+- (void) checkPopUpKeysLongDeep
+{
+  int mode;
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 1);
+      NSString *name = byClick ? @"popup-keys-deep-click" : @"popup-keys-deep-space";
+      NSInteger saved = QuirkProbeLongKeys, downEnd, upEnd, bad = 0;
+      NSString *summary;
+
+      QuirkProbeLongKeys = 2;   /* Down 2, Up 2: 50 → 52 (51, 52) → 50 */
+      QuirkProbeLongWarpMs = -2;
+      summary = [self popUpLongWalkByClick: byClick selected: 51 downEnd: &downEnd upEnd: &upEnd landedBad: &bad];
+      QuirkProbeLongKeys = saved;
+      if (byClick && QuirkProbeLongWarpMs >= 0)
+        summary = [summary stringByAppendingFormat: @" (pointer warp settled in %ld ms)", (long)QuirkProbeLongWarpMs];
+      if (byClick && QuirkProbeLongWarpMs == -1)
+        [self fail: name detail: [@"unverified: the pointer warp didn't land within 0.5 s, so the click can't be trusted: " stringByAppendingString: summary]];
+      else if ([summary hasPrefix: @"Space didn't"])
+        [self skip: name detail: summary];
+      else if (QuirkProbeLongOut == 0 && downEnd == 53 && upEnd == 51)
+        [self pass: name detail: [NSString stringWithFormat: @"row 51 (Item 50) selected; want Down 2 to 53, Up 2 to 51, all in view: %@", summary]];
+      else
+        [self fail: name detail: [NSString stringWithFormat: @"row 51 (Item 50) selected; want Down 2 to 53, Up 2 to 51, all in view: %@", summary]];
+    }
+}
+
+/* Goal 3020: a long ☰ menu (taller than the screen), walked with the
+   keys. ☰ shows copies of the menu bar's items, so the probe gives the
+   application a menu bar of its own (see -primaryLongMenu): 30 menus,
+   then loose rows with disabled ones and a separator, as GSTheme files
+   them under the application item. In ☰ (not a pop-up's list) the keys
+   wrap and skip what can't be chosen; a walk of 64 Down from nothing
+   highlighted wraps once, and 64 Up comes back past the top: the ends
+   are worked out from ☰ as shown, and both wraps must scroll. Opened by a
+   click on ☰ (the pointer on ☰) or by Space with ☰ focused (the pointer
+   parked away from the screen's edges, and it must be off the menu). After each key the
+   highlighted row must be in view. Escape then closes it with nothing
+   chosen. */
+static NSInteger QuirkProbePrimaryLongChosen = 0;
+static NSInteger QuirkProbePrimaryLongPhase = 0;
+static BOOL QuirkProbePrimaryLongStillOpen = NO;
+static NSTimer *QuirkProbePrimaryLongEscapeTimer = nil;   /* this session's; see -primaryLongOpen:... */
+static BOOL QuirkProbePrimaryLongPointerOnMenu = NO;
+static NSMutableArray *QuirkProbePrimaryLongNotes;
+static NSMutableArray *QuirkProbePrimaryLongUsable;   /* ☰'s rows as shown: NSNumber YES when one can be chosen */
+static NSString *QuirkProbePrimaryLongLayout;
+static NSRect QuirkProbePrimaryLongMenuFrame;   /* ☰'s window as first walked */
+/* -ProbeLongBottom YES: the window sits at the screen's bottom, so the
+   room below ☰ is under three rows and libs-gui slides the menu instead
+   of cutting it (the case goal 3020 left out). Checks are named
+   primary-long-bottom-*. */
+static BOOL QuirkProbePrimaryLongBottom = NO;
+
+static NSString *
+QuirkProbeLongName (NSString *name)
+{
+  if (QuirkProbePrimaryLongBottom == NO)
+    return name;
+  return [@"primary-long-bottom" stringByAppendingString: [name substringFromIndex: [@"primary-long" length]]];
+}
+static BOOL QuirkProbePrimaryLongSubOK = NO;
+static NSInteger QuirkProbePrimaryLongTarget = -1;   /* Menu 25's row in ☰ */
+static BOOL QuirkProbePrimaryLongBackOK = NO;
+
+static NSMenuView *
+QuirkProbeLongVisibleMenuView (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+
+static void
+QuirkProbePrimaryLongKey (unichar c, unsigned short code)
+{
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", c], code);
+}
+
+- (void) notePrimaryLongChosen: (id)sender
+{
+  QuirkProbePrimaryLongChosen++;
+}
+
+- (NSMenu *) primaryLongMenu
+{
+  NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Long"]);
+  NSString *appTitle = [[[NSBundle mainBundle] localizedInfoDictionary] objectForKey: @"ApplicationName"];
+  NSMenu *appMenu;
+  NSMenuItem *appItem;
+  NSInteger i;
+
+  /* The application item first, as GSTheme's -organizeMenu: wants
+     (without one it makes one from another item with a submenu). ☰ lists
+     its items last, after a separator; one disabled item. */
+  if (appTitle == nil)
+    appTitle = [[NSProcessInfo processInfo] processName];
+  appMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: appTitle]);
+  [appMenu addItemWithTitle: @"App item" action: NULL keyEquivalent: @""];
+  appItem = AUTORELEASE ([[NSMenuItem alloc] initWithTitle: appTitle action: NULL keyEquivalent: @""]);
+  [appItem setSubmenu: appMenu];
+  [menu addItem: appItem];
+
+  /* Top level: Menu 0-29, each with a submenu (Child n), as an app's
+     File, Edit, ... ☰ lists them first. */
+  for (i = 0; i < 30; i++)
+    {
+      NSString *title = [NSString stringWithFormat: @"Menu %ld", (long)i];
+      NSMenu *sub = AUTORELEASE ([[NSMenu alloc] initWithTitle: title]);
+      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle: title action: NULL keyEquivalent: @""];
+
+      [sub addItemWithTitle: [NSString stringWithFormat: @"Child %ld", (long)i]
+                     action: @selector(notePrimaryLongChosen:) keyEquivalent: @""];
+      [item setSubmenu: sub];
+      [menu addItem: item];
+      RELEASE (item);
+    }
+  /* Loose items, which GSTheme moves into the application item: Row 0-30,
+     0, 15, 16 and 30 disabled (no action: ☰'s copy validates them), a
+     separator after Row 21. */
+  for (i = 0; i <= 30; i++)
+    {
+      NSString *title = [NSString stringWithFormat: @"Row %ld", (long)i];
+      SEL action = (i == 0 || i == 15 || i == 16 || i == 30) ? NULL : @selector(notePrimaryLongChosen:);
+      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle: title action: action keyEquivalent: @""];
+
+      [menu addItem: item];
+      RELEASE (item);
+      if (i == 21)
+        [menu addItem: [NSMenuItem separatorItem]];
+    }
+  return menu;
+}
+
+/* The walk, in the tracking loop: record, key, again; then Escape. */
+- (void) primaryLongTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = QuirkProbeLongVisibleMenuView (@"Row 29");
+
+  if (menuView == nil)
+    {
+      [QuirkProbeLongSteps addObject: @"closed"];
+      QuirkProbePrimaryLongKey (0x1b, 9);
+      return;
+    }
+  if (QuirkProbeLongStep == 0)
+    {
+      NSInteger index = [menuView highlightedItemIndex];
+
+      QuirkProbePrimaryLongPointerOnMenu = NSPointInRect ([NSEvent mouseLocation], [[menuView window] frame]);
+      {
+        NSMenu *shown = [menuView menu];
+        NSInteger k;
+
+        ASSIGN (QuirkProbePrimaryLongUsable, [NSMutableArray array]);
+        for (k = 0; k < [shown numberOfItems]; k++)
+          {
+            NSMenuItem *it = (NSMenuItem *)[shown itemAtIndex: k];
+
+            [QuirkProbePrimaryLongUsable addObject: [NSNumber numberWithBool: [it isSeparatorItem] == NO && [it isEnabled]]];
+          }
+        ASSIGN (QuirkProbePrimaryLongLayout, ([NSString stringWithFormat: @"%ld rows, first %@, last %@, menu window %@, screen %@",
+          (long)[shown numberOfItems], [(NSMenuItem *)[shown itemAtIndex: 0] title],
+          [(NSMenuItem *)[shown itemAtIndex: [shown numberOfItems] - 1] title],
+          NSStringFromRect ([[menuView window] frame]), NSStringFromRect ([[[menuView window] screen] visibleFrame])]));
+        QuirkProbePrimaryLongMenuFrame = [[menuView window] frame];
+      }
+      if (index < 0)
+        [QuirkProbeLongSteps addObject: @"-"];
+      else
+        QuirkProbeLongRecord (menuView);
+    }
+  else
+    QuirkProbeLongRecord (menuView);
+  if (QuirkProbeLongStep < 2 * QuirkProbeLongKeys)
+    {
+      BOOL down = QuirkProbeLongStep < QuirkProbeLongKeys;
+
+      QuirkProbePrimaryLongKey (down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey, down ? 116 : 111);
+      QuirkProbeLongStep++;
+      [self after: 0.05 perform: @selector(primaryLongTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  QuirkProbePrimaryLongKey (0x1b, 9);
+  ASSIGN (QuirkProbePrimaryLongEscapeTimer, [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode]);
+}
+
+/* Still tracking 0.3 s after Escape: it didn't close. */
+- (void) primaryLongAfterEscape: (NSTimer *)timer
+{
+  QuirkProbePrimaryLongStillOpen = (QuirkProbeLongVisibleMenuView (@"Row 29") != nil);
+}
+
+/* The submenu: Down to Menu 25 (below the screen's first rows), Right,
+   look; Left, look; Down, look; Escape. */
+- (void) primaryLongSubTick: (NSTimer *)timer
+{
+  NSMenuView *menuView = QuirkProbeLongVisibleMenuView (@"Row 29");
+  NSMenuView *subView = QuirkProbeLongVisibleMenuView (@"Child 25");
+
+  if (menuView == nil)
+    {
+      [QuirkProbePrimaryLongNotes addObject: @"closed"];
+      QuirkProbePrimaryLongKey (0x1b, 9);
+      return;
+    }
+  if (QuirkProbePrimaryLongTarget < 0)
+    QuirkProbePrimaryLongTarget = [[menuView menu] indexOfItemWithTitle: @"Menu 25"];
+  if (QuirkProbePrimaryLongPhase < QuirkProbePrimaryLongTarget + 1)
+    {
+      QuirkProbePrimaryLongKey (NSDownArrowFunctionKey, 116);
+      QuirkProbePrimaryLongPhase++;
+      [self after: 0.05 perform: @selector(primaryLongSubTick:) mode: NSEventTrackingRunLoopMode];
+      return;
+    }
+  switch (QuirkProbePrimaryLongPhase - (QuirkProbePrimaryLongTarget + 1))
+    {
+      case 0:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"on %ld%@", (long)index,
+            QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongKey (NSRightArrowFunctionKey, 114);
+          break;
+        }
+      case 1:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+          NSInteger target = QuirkProbePrimaryLongTarget;
+          NSRect row = [menuView convertRect: [menuView rectOfItemAtIndex: target] toView: nil];
+          NSRect subFrame = [[subView window] frame];
+          NSRect parentFrame = [[menuView window] frame];
+          CGFloat rowTop;
+
+          row.origin = [[menuView window] convertBaseToScreen: row.origin];
+          rowTop = NSMaxY (row);
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Right: submenu %@, its row %ld; parent row %ld%@; submenu top %g vs the row's top %g, left %g vs the parent's right %g (left %g)",
+            subView != nil ? @"open" : @"not open", (long)(subView != nil ? [subView highlightedItemIndex] : -9),
+            (long)index, QuirkProbeHighlightInView (menuView, target) ? @"" : @"!",
+            NSMaxY (subFrame), rowTop, NSMinX (subFrame), NSMaxX (parentFrame), NSMinX (parentFrame)]];
+          QuirkProbePrimaryLongSubOK = (subView != nil && [subView highlightedItemIndex] == 0
+            && index == target && QuirkProbeHighlightInView (menuView, target)
+            && fabs (NSMaxY (subFrame) - rowTop) <= 12
+            && (fabs (NSMinX (subFrame) - NSMaxX (parentFrame)) <= 12 || fabs (NSMaxX (subFrame) - NSMinX (parentFrame)) <= 12));
+          QuirkProbePrimaryLongKey (NSLeftArrowFunctionKey, 113);
+          break;
+        }
+      case 2:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Left: submenu %@; parent row %ld%@",
+            subView != nil ? @"still open" : @"closed", (long)index, QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongBackOK = (subView == nil && index == QuirkProbePrimaryLongTarget
+            && QuirkProbeHighlightInView (menuView, index));
+          QuirkProbePrimaryLongKey (NSDownArrowFunctionKey, 116);
+          break;
+        }
+      case 3:
+        {
+          NSInteger index = [menuView highlightedItemIndex];
+
+          [QuirkProbePrimaryLongNotes addObject: [NSString stringWithFormat: @"Down: row %ld%@", (long)index,
+            QuirkProbeHighlightInView (menuView, index) ? @"" : @"!"]];
+          QuirkProbePrimaryLongBackOK = QuirkProbePrimaryLongBackOK && index == QuirkProbePrimaryLongTarget + 1
+            && QuirkProbeHighlightInView (menuView, index);
+          QuirkProbePrimaryLongKey (0x1b, 9);
+          ASSIGN (QuirkProbePrimaryLongEscapeTimer, [self after: 0.3 perform: @selector(primaryLongAfterEscape:) mode: NSEventTrackingRunLoopMode]);
+          return;
+        }
+    }
+  QuirkProbePrimaryLongPhase++;
+  [self after: 0.3 perform: @selector(primaryLongSubTick:) mode: NSEventTrackingRunLoopMode];
+}
+
+/* Opens ☰ of `window` by a click (the pointer on ☰) or Space (the pointer
+   parked at `park`), then runs `selector` in the tracking loop. A click on
+   the window closes it if nothing did within `limit` s. */
+- (void) primaryLongOpen: (NSWindow *)window byClick: (BOOL)byClick park: (NSPoint)park
+                    then: (SEL)selector limit: (NSTimeInterval)limit
+{
+  NSView *button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+  NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+  NSPoint point = NSMakePoint (NSMaxX (inWindow) - 23, NSMidY (inWindow));
+  NSTimer *fallback;
+
+  QuirkProbeEscapeNeededClick = NO;
+  QuirkProbeDropStaleKeys ();
+  [self after: 0.3 perform: selector mode: NSEventTrackingRunLoopMode];
+  fallback = [NSTimer timerWithTimeInterval: limit target: self selector: @selector(keysCloseByClick:)
+                                   userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  if (byClick)
+    {
+      NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                      windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1];
+
+      [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point] onScreen: [[window screen] screenNumber]];
+      QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
+      [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                       windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+               atStart: NO];
+      [button mouseDown: click];
+    }
+  else
+    {
+      [GSCurrentServer () setMouseLocation: park onScreen: [[window screen] screenNumber]];
+      [window makeFirstResponder: button];
+      [NSApp sendEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                        timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                       characters: @" " charactersIgnoringModifiers: @" "
+                                        isARepeat: NO keyCode: 65]];
+    }
+  [fallback invalidate];
+  /* A menu that closed within 0.3 s of Escape never ran this; left, it
+     would fire in the next check's menu and count that one as this one's. */
+  [QuirkProbePrimaryLongEscapeTimer invalidate];
+  DESTROY (QuirkProbePrimaryLongEscapeTimer);
+  QuirkProbeDispatchQueued ();
+  QuirkProbeDropStaleKeys ();
+}
+
+/* Where the keys should end in ☰ as shown: they wrap and skip what
+   can't be chosen; the first Down from nothing goes to the first row. */
+static NSInteger
+QuirkProbePrimaryLongExpect (NSInteger from, NSInteger step, NSInteger keys)
+{
+  NSInteger count = [QuirkProbePrimaryLongUsable count], index = from, k, n;
+
+  for (k = 0; k < keys; k++)
+    {
+      for (n = 0; n < count; n++)
+        {
+          index = (index < 0 && step > 0) ? 0 : (index < 0 ? count - 1 : (index + step + count) % count);
+          if ([[QuirkProbePrimaryLongUsable objectAtIndex: index] boolValue])
+            break;
+        }
+    }
+  return index;
+}
+
+static BOOL
+QuirkProbePrimaryLongUnusable (NSInteger index)
+{
+  return index < 0 || index >= (NSInteger)[QuirkProbePrimaryLongUsable count]
+    || [[QuirkProbePrimaryLongUsable objectAtIndex: index] boolValue] == NO;
+}
+
+
+/* Goal 3088: a long menu in the menu-bar style (the other case goal 3020
+   left out). A window's in-window menu bar with "Long" (60 rows, Row 0..59)
+   and "Other"; a click on "Long" opens it under its title; 70 Downs, then
+   Escape. Each step's row must be in view on the screen, and the menu's
+   window on the screen. Moves the pointer: only on the probe's own Xvfb. */
+static NSMenuView *
+QuirkProbeBarVisibleMenu (NSString *title)
+{
+  NSEnumerator *e = [[NSApp windows] objectEnumerator];
+  NSWindow *window;
+
+  while ((window = [e nextObject]) != nil)
+    {
+      NSMenuView *menuView = (NSMenuView *)QuirkProbeFindViewOfClass ([window contentView], [NSMenuView class]);
+
+      if ([window isVisible] && menuView != nil && [menuView isHorizontal] == NO
+        && [[menuView menu] indexOfItemWithTitle: title] >= 0)
+        return menuView;
+    }
+  return nil;
+}
+static NSInteger QuirkProbeBarLongKeys = 0;
+static NSString *QuirkProbeBarLongFrame = nil;
+static BOOL QuirkProbeBarLongFrameOK = NO;
+static CGFloat QuirkProbeBarLongTitleBottom = 0;   /* screen y of the title's bottom */
+
+- (void) barLongTick: (NSTimer *)timer
+{
+  NSMenuView *view = QuirkProbeBarVisibleMenu (@"Row 1");
+
+  if (view == nil)
+    {
+      if (QuirkProbeBarLongKeys == 0)
+        {
+          [QuirkProbeLongSteps addObject: @"closed"];
+          QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+          [timer invalidate];
+        }
+      return;
+    }
+  if (QuirkProbeBarLongKeys == 0)
+    {
+      NSRect frame = [[view window] frame];
+
+      ASSIGN (QuirkProbeBarLongFrame, NSStringFromRect (frame));
+      QuirkProbeBarLongFrameOK = NSContainsRect (NSInsetRect ([[[view window] screen] visibleFrame], -0.5, -0.5), frame)
+        && NSMaxY (frame) <= QuirkProbeBarLongTitleBottom + 1.0;
+    }
+  else
+    QuirkProbeLongRecord (view);
+  if (QuirkProbeBarLongKeys < 70)
+    {
+      QuirkProbeBarLongKeys++;
+      QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)NSDownArrowFunctionKey], 116);
+      return;
+    }
+  [timer invalidate];
+  QuirkProbePostKey ([NSString stringWithFormat: @"%C", (unichar)0x1b], 9);
+}
+
+- (void) barLongRecord: (BOOL)ok name: (NSString *)name detail: (NSString *)detail
+{
+  if (ok)
+    [self pass: name detail: detail];
+  else
+    [self fail: name detail: detail];
+}
+
+- (void) checkMenuBarLong
+{
+  NSMenu *original, *bar, *longMenu;
+  NSMenuItem *holder;
+  NSWindow *window;
+  NSMenuView *barView = nil;
+  NSEnumerator *enumerator;
+  NSView *view;
+  NSInteger i, index, maxRow = -1;
+  NSTimer *ticker, *fallback;
+  NSRect title;
+  NSPoint point;
+  NSString *summary;
+
+  if (QuirkProbeUsesPrimaryMenu ())
+    {
+      [self skip: @"menubar-long" detail: @"needs -GnomeThemeMenuStyle menubar"];
+      return;
+    }
+  if ([[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeOwnsDisplay"] == NO)
+    {
+      [self skip: @"menubar-long" detail: @"moves the pointer: only on the probe's own Xvfb"];
+      return;
+    }
+  original = RETAIN ([NSApp mainMenu]);
+  bar = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"QuirkProbe"]);
+  longMenu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Long"]);
+  for (i = 0; i < 60; i++)
+    [[longMenu addItemWithTitle: [NSString stringWithFormat: @"Row %ld", (long)i] action: @selector(description) keyEquivalent: @""]
+      setTarget: self];
+  holder = [bar addItemWithTitle: @"Long" action: NULL keyEquivalent: @""];
+  [bar setSubmenu: longMenu forItem: holder];
+  holder = [bar addItemWithTitle: @"Other" action: NULL keyEquivalent: @""];
+  [bar setSubmenu: AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Other"]) forItem: holder];
+  [NSApp setMainMenu: bar];
+  window = [self windowWithFrame: NSMakeRect (100, 500, 420, 200) title: @"QuirkProbe Menu Bar Long"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  enumerator = [[[[window contentView] superview] subviews] objectEnumerator];
+  while ((view = [enumerator nextObject]) != nil && barView == nil)
+    {
+      NSMenuView *found = (NSMenuView *)QuirkProbeFindViewOfClass (view, [NSMenuView class]);
+
+      if (found != nil && [found isHorizontal])
+        barView = found;
+    }
+  index = [bar indexOfItemWithTitle: @"Long"];
+  if (barView == nil || index < 0)
+    {
+      [self fail: @"menubar-long" detail: @"no in-window menu bar with Long"];
+      [window orderOut: nil];
+      [NSApp setMainMenu: original];
+      RELEASE (original);
+      return;
+    }
+  ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+  QuirkProbeLongOut = 0;
+  QuirkProbeBarLongKeys = 0;
+  ASSIGN (QuirkProbeBarLongFrame, @"not seen");
+  QuirkProbeBarLongFrameOK = NO;
+  QuirkProbeDropStaleKeys ();
+  title = [barView convertRect: [barView rectOfItemAtIndex: index] toView: nil];
+  point = NSMakePoint (NSMidX (title), NSMidY (title));
+  QuirkProbeBarLongTitleBottom = [window convertBaseToScreen: NSMakePoint (NSMinX (title), NSMinY (title))].y;
+  [GSCurrentServer () setMouseLocation: [window convertBaseToScreen: point]
+                              onScreen: [[window screen] screenNumber]];
+  QuirkProbeWarpSettled ([window convertBaseToScreen: point]);   /* #845: let the async warp land first */
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: point modifierFlags: 0 timestamp: 0
+                                   windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  ticker = [NSTimer timerWithTimeInterval: 0.06 target: self selector: @selector(barLongTick:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: ticker forMode: NSEventTrackingRunLoopMode];
+  QuirkProbeEscapeNeededClick = NO;
+  fallback = [NSTimer timerWithTimeInterval: 8.0 target: self selector: @selector(keysCloseByClick:) userInfo: nil repeats: YES];
+  [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
+  [barView mouseDown: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0 timestamp: 0
+                                     windowNumber: [window windowNumber] context: nil eventNumber: 0 clickCount: 1 pressure: 1]];
+  [ticker invalidate];
+  [fallback invalidate];
+  QuirkProbeDispatchQueued ();
+  for (i = 0; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+    maxRow = MAX (maxRow, [[QuirkProbeLongSteps objectAtIndex: i] integerValue]);
+  summary = [QuirkProbeLongSteps componentsJoinedByString: @" "];
+  [self barLongRecord: QuirkProbeBarLongFrameOK name: @"menubar-long-place"
+        detail: [NSString stringWithFormat: @"Long's window %@ (want on the screen %@, its top at or under the title's bottom %.0f)", QuirkProbeBarLongFrame,
+                          NSStringFromRect ([[window screen] visibleFrame]), QuirkProbeBarLongTitleBottom]];
+  [self barLongRecord: ([QuirkProbeLongSteps count] >= 60 && QuirkProbeLongOut == 0 && maxRow == 59 && QuirkProbeEscapeNeededClick == NO)
+          name: @"menubar-long-keys"
+        detail: [NSString stringWithFormat: @"70 Downs: want every step in view (%ld were not), the last row reached (%ld), Escape to close (%@): %@",
+                          (long)QuirkProbeLongOut, (long)maxRow, QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did", summary]];
+  [window orderOut: nil];
+  [NSApp setMainMenu: original];
+  RELEASE (original);
+}
+
+- (void) checkPrimaryMenuLong
+{
+  NSMenu *original;
+  NSWindow *window;
+  NSRect screen;
+  NSPoint park;
+  int mode;
+
+  if (QuirkProbeUsesPrimaryMenu () == NO)
+    {
+      [self skip: QuirkProbeLongName (@"primary-long") detail: @"needs -GnomeThemeMenuStyle primary"];
+      return;
+    }
+  original = RETAIN ([NSApp mainMenu]);
+  [NSApp setMainMenu: [self primaryLongMenu]];
+  QuirkProbePrimaryLongBottom = [[NSUserDefaults standardUserDefaults] boolForKey: @"ProbeLongBottom"];
+  window = [self windowWithFrame: (QuirkProbePrimaryLongBottom ? NSMakeRect (100, 4, 420, 90) : NSMakeRect (100, 200, 420, 220))
+                           title: @"QuirkProbe Long ☰"];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  QuirkProbeKeysWindowNumber = [window windowNumber];
+  screen = [[window screen] frame];
+  park = NSMakePoint (NSMaxX (screen) - 180, NSMidY (screen));
+  if (QuirkProbePrimaryButtonIn ([[window contentView] superview]) == nil)
+    {
+      [self skip: QuirkProbeLongName (@"primary-long") detail: @"no ☰ in the window"];
+      [window orderOut: nil];
+      [NSApp setMainMenu: original];
+      RELEASE (original);
+      return;
+    }
+
+  for (mode = 0; mode < 2; mode++)
+    {
+      BOOL byClick = (mode == 0);
+      NSString *name = QuirkProbeLongName (byClick ? @"primary-long-click" : @"primary-long-space");
+      NSInteger downEnd, upEnd, bad = 0, i, wantDown, wantUp;
+      NSString *summary, *detail;
+
+      ASSIGN (QuirkProbeLongSteps, [NSMutableArray array]);
+      QuirkProbeLongStep = 0;
+      QuirkProbeLongOut = 0;
+      QuirkProbePrimaryLongChosen = 0;
+      QuirkProbePrimaryLongStillOpen = NO;
+      QuirkProbePrimaryLongPointerOnMenu = NO;
+      [self primaryLongOpen: window byClick: byClick park: park then: @selector(primaryLongTick:) limit: 15];
+      for (i = 1; i < (NSInteger)[QuirkProbeLongSteps count]; i++)
+        {
+          NSString *step = [QuirkProbeLongSteps objectAtIndex: i];
+          NSInteger index = [step integerValue];
+
+          if ([step isEqualToString: @"closed"] || QuirkProbePrimaryLongUnusable (index))
+            bad++;
+        }
+      summary = QuirkProbeLongSummary (QuirkProbeLongSteps, &downEnd, &upEnd);
+      wantDown = QuirkProbePrimaryLongExpect (-1, 1, QuirkProbeLongKeys);
+      wantUp = QuirkProbePrimaryLongExpect (wantDown, -1, QuirkProbeLongKeys);
+      detail = [NSString stringWithFormat: @"%@; want Down 64 to wrap to %ld, Up 64 back to %ld, every step in view, none on an unusable row (%ld were), Escape to close (%@), nothing chosen (%ld); pointer %@: %@",
+        QuirkProbePrimaryLongLayout, (long)wantDown, (long)wantUp, (long)bad, QuirkProbePrimaryLongStillOpen || QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did",
+        (long)QuirkProbePrimaryLongChosen, QuirkProbePrimaryLongPointerOnMenu ? @"on the menu" : @"off the menu", summary];
+      if ([QuirkProbeLongSteps count] < 2)
+        [self fail: name detail: [NSString stringWithFormat: @"☰ didn't open or walk: %@", detail]];
+      else if (downEnd == wantDown && upEnd == wantUp && QuirkProbeLongOut == 0 && bad == 0
+        && QuirkProbePrimaryLongStillOpen == NO && QuirkProbeEscapeNeededClick == NO && QuirkProbePrimaryLongChosen == 0
+        && (byClick || QuirkProbePrimaryLongPointerOnMenu == NO))
+        [self pass: name detail: detail];
+      else
+        [self fail: name detail: detail];
+    }
+
+  /* Where the menu went: on the screen, and (an observation) whether it
+     covers ☰. */
+  {
+    NSRect visible = [[window screen] visibleFrame];
+    NSView *button = QuirkProbePrimaryButtonIn ([[window contentView] superview]);
+    NSRect inWindow = [button convertRect: [button bounds] toView: nil];
+    NSRect buttonOnScreen;
+
+    /* ☰ is the 46 points at that view's right end (where the probe clicks). */
+    inWindow = NSMakeRect (NSMaxX (inWindow) - 46, NSMinY (inWindow), 46, NSHeight (inWindow));
+    buttonOnScreen = inWindow;
+    buttonOnScreen.origin = [window convertBaseToScreen: inWindow.origin];
+    BOOL onScreen = NSContainsRect (NSInsetRect (visible, -0.5, -0.5), QuirkProbePrimaryLongMenuFrame);
+    NSString *detail = [NSString stringWithFormat: @"menu window %@ in %@ (want inside); ☰ %@ %@ by the menu; room below ☰ %.0f",
+      NSStringFromRect (QuirkProbePrimaryLongMenuFrame), NSStringFromRect (visible), NSStringFromRect (buttonOnScreen),
+      NSIntersectsRect (buttonOnScreen, QuirkProbePrimaryLongMenuFrame) ? @"covered" : @"not covered",
+      NSMinY (buttonOnScreen) - NSMinY (visible)];
+
+    if (onScreen && NSHeight (QuirkProbePrimaryLongMenuFrame) > 0)
+      [self pass: QuirkProbeLongName (@"primary-long-place") detail: detail];
+    else
+      [self fail: QuirkProbeLongName (@"primary-long-place") detail: detail];
+  }
+
+  /* The submenu, by click. */
+  {
+    NSString *detail;
+
+    ASSIGN (QuirkProbePrimaryLongNotes, [NSMutableArray array]);
+    QuirkProbePrimaryLongPhase = 0;
+    QuirkProbePrimaryLongTarget = -1;
+    QuirkProbePrimaryLongSubOK = NO;
+    QuirkProbePrimaryLongBackOK = NO;
+    QuirkProbePrimaryLongChosen = 0;
+    QuirkProbePrimaryLongStillOpen = NO;
+    [self primaryLongOpen: window byClick: YES park: park then: @selector(primaryLongSubTick:) limit: 8];
+    detail = [NSString stringWithFormat: @"Menu 25 at row %ld; want Down to it in view, Right to open Child 25 beside it (top within 12 of the row's) with the row kept, Left to close it back to the row, Down to the next, Escape to close (%@), nothing chosen (%ld): %@",
+      (long)QuirkProbePrimaryLongTarget,
+      QuirkProbePrimaryLongStillOpen || QuirkProbeEscapeNeededClick ? @"it didn't" : @"it did",
+      (long)QuirkProbePrimaryLongChosen, [QuirkProbePrimaryLongNotes componentsJoinedByString: @"; "]];
+    if (QuirkProbePrimaryLongSubOK && QuirkProbePrimaryLongChosen == 0 && QuirkProbeEscapeNeededClick == NO)
+      [self pass: QuirkProbeLongName (@"primary-long-submenu-open") detail: detail];
+    else
+      [self fail: QuirkProbeLongName (@"primary-long-submenu-open") detail: detail];
+    if (QuirkProbePrimaryLongBackOK && QuirkProbePrimaryLongStillOpen == NO && QuirkProbeEscapeNeededClick == NO)
+      [self pass: QuirkProbeLongName (@"primary-long-submenu-back") detail: detail];
+    else
+      [self fail: QuirkProbeLongName (@"primary-long-submenu-back") detail: detail];
+  }
+
+  [window orderOut: nil];
+  [NSApp setMainMenu: original];
+  RELEASE (original);
+}
+
+- (void) checkPopUpKeysMouseOpened
+{
+  NSWindow *window = [self windowWithFrame: NSMakeRect (120, 260, 320, 160) title: @"QuirkProbe Pop-up Click"];
+  NSPopUpButton *popUp = AUTORELEASE ([[NSPopUpButton alloc] initWithFrame: NSMakeRect (20, 60, 200, 34) pullsDown: NO]);
+  NSRect inWindow;
+  NSEvent *click;
+  NSString *detail;
+  NSArray *want = [NSArray arrayWithObjects: @"Down 3", @"Down 3", @"Down 3", @"Up 0", nil];
+  BOOL ok;
+
+  [popUp setAutoenablesItems: NO];
+  [popUp addItemsWithTitles: [NSArray arrayWithObjects: @"Alpha", @"Bravo", @"Delta", @"Echo", nil]];
+  [[popUp itemAtIndex: 1] setEnabled: NO];
+  [[popUp menu] insertItem: [NSMenuItem separatorItem] atIndex: 2];
+  [[popUp itemAtIndex: 4] setEnabled: NO];
+  [popUp selectItemAtIndex: 0];
+  [[window contentView] addSubview: popUp];
+  [window makeKeyAndOrderFront: nil];
+  [window display];
+  inWindow = [popUp convertRect: [popUp bounds] toView: nil];
+  QuirkProbeMousePopUp = popUp;
+  ASSIGN (QuirkProbeMouseSteps, [NSMutableArray array]);
+  QuirkProbeMouseStep = 0;
+  click = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint (NSMidX (inWindow), NSMidY (inWindow))
+                        modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber] context: nil
+                          eventNumber: 0 clickCount: 1 pressure: 1];
+  /* A click: released at once, so the menu stays open. */
+  [NSApp postEvent: [NSEvent mouseEventWithType: NSLeftMouseUp location: [click locationInWindow] modifierFlags: 0
+                                      timestamp: 0 windowNumber: [window windowNumber] context: nil
+                                    eventNumber: 0 clickCount: 1 pressure: 0]
+           atStart: NO];
+  [self after: 0.3 perform: @selector(popUpMouseTick:) mode: NSEventTrackingRunLoopMode];
+  [popUp mouseDown: click];
+  /* Keys that reached the popup only after tracking ended are processed now. */
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+  detail = [NSString stringWithFormat: @"click-opened, items Alpha, Bravo (disabled), --, Delta, Echo (disabled): %@ (want open shown 0, Down 3, 3, 3, Up 0); first responder %@; menu open after: %@; selected after it closed: %ld",
+    [QuirkProbeMouseSteps componentsJoinedByString: @"; "], [[window firstResponder] class],
+    [[[[popUp menu] menuRepresentation] window] isVisible] ? @"yes" : @"no", (long)[popUp indexOfSelectedItem]];
+  ok = [QuirkProbeMouseSteps count] == 5
+    && [[QuirkProbeMouseSteps subarrayWithRange: NSMakeRange (1, 4)] isEqualToArray: want];
+  if (ok)
+    [self pass: @"popup-keys-mouse-opened" detail: detail];
+  else if ([QuirkProbeMouseSteps count] == 5
+    && [[QuirkProbeMouseSteps subarrayWithRange: NSMakeRange (1, 4)] isEqualToArray:
+         [NSArray arrayWithObjects: @"Down -1", @"Down -1", @"Down -1", @"Up -1", nil]])
+    /* libs-gui: a click-opened pop-up runs -[NSMenuView trackWithEvent:],
+       whose event mask takes no key events, so the arrows wait in the
+       queue until the menu closes and never reach the theme. */
+    [self known: @"popup-keys-mouse-opened"
+         detail: [NSString stringWithFormat: @"libs-gui's menu tracking loop takes no keys: %@", detail]];
+  else
+    [self fail: @"popup-keys-mouse-opened" detail: detail];
+  [[[[popUp menu] menuRepresentation] window] orderOut: nil];
+  [window orderOut: nil];
+  QuirkProbeMousePopUp = nil;
+}
+
 /* With -GnomeThemeMenuStyle primary: a window without a toolbar shows a
    slim bar holding ☰; a window with one shows ☰ at the toolbar's end and no
    menu bar; clicking ☰ shows the main menu vertically under it. */
@@ -6024,8 +11401,8 @@ static NSMutableArray *QuirkProbePopUpListSizes = nil;
     QuirkProbeEscapeNeededClick = NO;
     QuirkProbeEscapePressed = NO;
     escape = [self after: 0.3 perform: @selector(pressEscape:) mode: NSEventTrackingRunLoopMode];
-    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(closeMenuAfterEscape:)
-                                     userInfo: nil repeats: NO];
+    fallback = [NSTimer timerWithTimeInterval: 1.5 target: self selector: @selector(keysCloseByClick:)
+                                     userInfo: nil repeats: YES];
     [[NSRunLoop currentRunLoop] addTimer: fallback forMode: NSEventTrackingRunLoopMode];
     [barButton mouseDown: click];
     [fallback invalidate];
@@ -10388,7 +15765,17 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
   under = NSMaxX (clip) >= NSMaxX (strip) && NSMinX (strip) >= NSMinX (clip);
   hitRest = [scrollView hitTest: [[scrollView superview] convertPoint: NSMakePoint (NSMidX (strip), NSMidY (strip))
                                                              fromView: scrollView]];
+  if (QuirkProbeUsesDarkPalette ())
+    {
+      /* Ink against what's under the scroller (the clip view's own
+         background), not against white: a dark view is all "ink". */
+      NSUInteger under3[3];
+
+      QuirkProbeRingPixel (QuirkProbeRender ([scrollView contentView]), 2, 2, under3);
+      QuirkProbeInkBackground = under3[0] + under3[1] + under3[2];
+    }
   inkRest = QuirkProbeMeasure (QuirkProbeRender (scroller), QuirkProbeIsInk).count;
+  QuirkProbeInkBackground = 750;
 
   {
     /* The slider shown: pixels in the scroller's strip that change from
@@ -10463,6 +15850,308 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
     {
       [self fail: @"overlay-scrollers" detail: detail];
     }
+}
+
+/* The overlay slider hugs the strip's outer edge (the window side) on
+   whichever side the strip is: on the right as libs-gui lays it out, and
+   on the left as a right-to-left Trellis scroll view mirrors it. The left
+   strip is placed by geometry (QuirkProbeLeftStripScrollView), not by
+   text direction. Measured shown at rest: the pixels in the strip that
+   change when the content scrolls, from the strip's outer edge. The two
+   sides mirror exactly: both edges sit on whole pixels either way. */
+- (void) checkOverlayScrollerSides
+{
+  NSString *names[2] = { @"right", @"left" };
+  NSInteger outer[2] = { -1, -1 }, inner[2] = { -1, -1 }, width[2] = { 0, 0 };
+  NSRect strips[2];
+  NSString *detail;
+  int side;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-scroller-sides" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (side = 0; side < 2; side++)
+    {
+      Class class = side == 0 ? [NSScrollView class] : [QuirkProbeLeftStripScrollView class];
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 200, 300, 200)
+                                         title: [NSString stringWithFormat: @"Probe Overlay %@", names[side]]];
+      NSScrollView *scrollView = AUTORELEASE ([[class alloc] initWithFrame: NSMakeRect (10, 10, 280, 180)]);
+      NSView *document = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 280, 1000)]);
+      NSBitmapImageRep *before, *after;
+      NSInteger x, y, minX = NSIntegerMax, maxX = NSIntegerMin;
+      NSUInteger a[3], b[3];
+      NSRect strip;
+
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setBorderType: NSBezelBorder];
+      [document setAutoresizingMask: NSViewWidthSizable];
+      [scrollView setDocumentView: document];
+      [[window contentView] addSubview: scrollView];
+      [window orderFront: nil];
+      [scrollView tile];
+      [window display];
+      strip = [[scrollView verticalScroller] frame];
+      strips[side] = strip;
+      before = QuirkProbeRender (scrollView);
+      [document scrollPoint: NSMakePoint (0, 300)];
+      [window display];
+      after = QuirkProbeRender (scrollView);
+      for (y = (NSInteger)NSMinY (strip); y < (NSInteger)NSMaxY (strip); y++)
+        {
+          for (x = (NSInteger)NSMinX (strip); x < (NSInteger)NSMaxX (strip); x++)
+            {
+              QuirkProbePixelAt (before, x, y, a);
+              QuirkProbePixelAt (after, x, y, b);
+              if (labs ((NSInteger)(a[0] + a[1] + a[2]) - (NSInteger)(b[0] + b[1] + b[2])) > 30)
+                {
+                  minX = MIN (minX, x);
+                  maxX = MAX (maxX, x);
+                }
+            }
+        }
+      if (minX <= maxX)
+        {
+          NSInteger fromLeft = minX - (NSInteger)NSMinX (strip);
+          NSInteger fromRight = (NSInteger)NSMaxX (strip) - 1 - maxX;
+
+          outer[side] = side == 0 ? fromRight : fromLeft;
+          inner[side] = side == 0 ? fromLeft : fromRight;
+          width[side] = maxX - minX + 1;
+        }
+      [window orderOut: nil];
+    }
+  detail = [NSString stringWithFormat: @"right strip %@: slider %ld px wide, %ld from the outer edge, %ld from the inner; "
+    @"left strip %@: slider %ld px wide, %ld from the outer edge, %ld from the inner",
+    NSStringFromRect (strips[0]), (long)width[0], (long)outer[0], (long)inner[0],
+    NSStringFromRect (strips[1]), (long)width[1], (long)outer[1], (long)inner[1]];
+  if (NSMaxX (strips[1]) > NSMidX (strips[0]) - 100.0)
+    {
+      [self fail: @"overlay-scroller-sides" detail: [@"the left strip isn't on the left; " stringByAppendingString: detail]];
+    }
+  else if (outer[0] >= 0 && outer[1] >= 0 && width[0] > 0 && labs (width[0] - width[1]) <= 1
+    && outer[0] <= 5 && outer[0] == outer[1] && inner[0] == inner[1])
+    {
+      [self pass: @"overlay-scroller-sides" detail: detail];
+    }
+  else
+    {
+      [self fail: @"overlay-scroller-sides" detail: detail];
+    }
+}
+
+/* A text view in an overlay scroll view keeps its I-beam over all the
+   text that the strip doesn't cover, whichever side the strip is on: on
+   the right, mirrored to the left, and mirrored with the text scrolled
+   (the clip view's bounds origin nonzero). Sampled across the middle row
+   from x 0 to the scroll view's width, each from outside the window; the
+   I-beam span is the usable text area. */
+- (void) checkOverlayLeftCursor
+{
+  NSString *names[3] = { @"right", @"left", @"left scrolled" };
+  NSString *spans[3];
+  BOOL ok[3];
+  int c;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-left-cursor" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (c = 0; c < 3; c++)
+    {
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 60, 320, 200)
+                                         title: [NSString stringWithFormat: @"Probe Cursor %@", names[c]]];
+      QuirkProbeLeftStripScrollView *scrollView = AUTORELEASE ([[QuirkProbeLeftStripScrollView alloc]
+        initWithFrame: NSMakeRect (10, 10, 300, 180)]);
+      NSTextView *text = AUTORELEASE ([[NSTextView alloc] initWithFrame: NSMakeRect (0, 0, 300, 180)]);
+      NSMutableString *lines = [NSMutableString string];
+      NSRect strip;
+      NSInteger x, beamMin = -1, beamMax = -1, i;
+      NSUInteger beamInStrip = 0, arrowOutside = 0, arrowInStrip = 0, stripSamples = 0;
+
+      scrollView->keepRight = (c == 0);
+      for (i = 0; i < 80; i++)
+        [lines appendFormat: @"Line %ld of text long enough to scroll\n", (long)i];
+      [text setString: lines];
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setDocumentView: text];
+      [[window contentView] addSubview: scrollView];
+      [window makeKeyAndOrderFront: nil];
+      [scrollView tile];
+      [window display];
+      if (c == 2)
+        {
+          [text setVerticallyResizable: YES];
+          [text setMaxSize: NSMakeSize (1e7, 1e7)];
+          [text sizeToFit];
+          [[scrollView contentView] scrollToPoint: NSMakePoint (0, 300)];
+          [scrollView reflectScrolledClipView: [scrollView contentView]];
+          [window display];
+        }
+      [window resetCursorRects];
+      [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: QuirkProbeSettleDelay]];
+      strip = [[scrollView verticalScroller] frame];
+      for (x = 1; x < 300; x += 2)
+        {
+          NSPoint p = [scrollView convertPoint: NSMakePoint (x, 90) toView: nil];
+          NSCursor *cursor;
+          BOOL inStrip = (x >= NSMinX (strip) && x < NSMaxX (strip));
+
+          QuirkProbeMoveMouseForCursor (window, NSMakePoint (-30, -30));
+          QuirkProbeMoveMouseForCursor (window, p);
+          cursor = [NSCursor currentCursor];
+          if (inStrip)
+            {
+              stripSamples++;
+              if (cursor == [NSCursor IBeamCursor])
+                beamInStrip++;
+              else if (cursor == [NSCursor arrowCursor])
+                arrowInStrip++;
+            }
+          if (cursor == [NSCursor IBeamCursor])
+            {
+              if (beamMin < 0)
+                beamMin = x;
+              beamMax = x;
+            }
+          else if (inStrip == NO && x > 5 && x < 294)
+            arrowOutside++;
+        }
+      QuirkProbeMoveMouseForCursor (window, NSMakePoint (-30, -30));
+      spans[c] = [NSString stringWithFormat: @"%@: strip x %g–%g, clip origin %@ (text %gx%g); I-beam x %ld–%ld; in the strip %lu of %lu arrow, %lu I-beam; %lu non-I-beam samples over the text",
+        names[c], NSMinX (strip), NSMaxX (strip), NSStringFromPoint ([[scrollView contentView] bounds].origin),
+        NSWidth ([text frame]), NSHeight ([text frame]),
+        (long)beamMin, (long)beamMax, (unsigned long)arrowInStrip, (unsigned long)stripSamples,
+        (unsigned long)beamInStrip, (unsigned long)arrowOutside];
+      /* The text, less the strip, is all I-beam: at least 240 of the 300 pt. */
+      ok[c] = beamMin >= 0 && (beamMax - beamMin) >= 240 && beamInStrip == 0 && arrowOutside == 0;
+      [window orderOut: nil];
+    }
+  if (ok[0] && ok[1] && ok[2])
+    [self pass: @"overlay-left-cursor" detail: [NSString stringWithFormat: @"%@; %@; %@", spans[0], spans[1], spans[2]]];
+  else
+    [self fail: @"overlay-left-cursor" detail: [NSString stringWithFormat: @"%@; %@; %@", spans[0], spans[1], spans[2]]];
+}
+
+/* The pointer over the strip reveals and widens the scroller, on whichever
+   side it is, after the strip is mirrored, after the scroll view is
+   resized, and after it's tiled again three times: one mouseEntered: per
+   entry (no duplicate rects) and none where a right strip would be. The
+   widened slider is 8 px; shown at rest it's 3. */
+- (NSInteger) overlayHoverWidth: (QuirkProbeLeftStripScrollView *)scrollView window: (NSWindow *)window
+                          entered: (NSUInteger *)enteredCount stale: (NSUInteger *)staleCount
+{
+  NSRect strip = [[scrollView verticalScroller] frame];
+  NSRect bounds = [scrollView bounds];
+  NSPoint away = [scrollView convertPoint: NSMakePoint (NSMidX (bounds), NSMidY (bounds)) toView: nil];
+  NSPoint over = [scrollView convertPoint: NSMakePoint (NSMidX (strip), NSMidY (strip)) toView: nil];
+  /* Where the strip would be on the other side. */
+  NSPoint mirror = [scrollView convertPoint: NSMakePoint (NSMaxX (bounds) - NSMidX (strip) + NSMinX (bounds), NSMidY (strip))
+                                     toView: nil];
+  NSBitmapImageRep *rep;
+  NSInteger x, y, minX = NSIntegerMax, maxX = NSIntegerMin;
+  NSUInteger before;
+
+  QuirkProbeMoveMouse (window, away);
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1.6]];
+  before = scrollView->entered;
+  QuirkProbeMoveMouse (window, mirror);
+  QuirkProbeMoveMouse (window, away);
+  *staleCount += scrollView->entered - before;
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1.6]];
+  before = scrollView->entered;
+  QuirkProbeMoveMouse (window, over);
+  [window display];
+  *enteredCount += scrollView->entered - before;
+  rep = QuirkProbeRender (scrollView);
+  {
+    /* Slider and trough: pixels in the strip that differ from the strip's
+       own column 0 / last column background, by more than 30. */
+    NSUInteger bg[3], px[3];
+
+    QuirkProbePixelAt (rep, (NSInteger)NSMidX (bounds), (NSInteger)NSMidY (strip), bg);
+    for (y = (NSInteger)NSMinY (strip) + 8; y < (NSInteger)NSMaxY (strip) - 8; y++)
+      for (x = (NSInteger)NSMinX (strip); x < (NSInteger)NSMaxX (strip); x++)
+        {
+          QuirkProbePixelAt (rep, x, y, px);
+          if (labs ((NSInteger)(px[0] + px[1] + px[2]) - (NSInteger)(bg[0] + bg[1] + bg[2])) > 30)
+            {
+              minX = MIN (minX, x);
+              maxX = MAX (maxX, x);
+            }
+        }
+  }
+  QuirkProbeMoveMouse (window, away);
+  return minX <= maxX ? maxX - minX + 1 : 0;
+}
+
+- (void) checkOverlayLeftHover
+{
+  NSString *names[3] = { @"right", @"left", @"left by origin" };
+  NSMutableArray *parts = [NSMutableArray array];
+  BOOL ok = YES;
+  int side;
+
+  if ([[NSUserDefaults standardUserDefaults] objectForKey: @"GnomeThemeOverlayScrollbars"] != nil
+    && [[NSUserDefaults standardUserDefaults] boolForKey: @"GnomeThemeOverlayScrollbars"] == NO)
+    {
+      [self skip: @"overlay-left-hover" detail: @"GnomeThemeOverlayScrollbars is NO"];
+      return;
+    }
+  for (side = 0; side < 3; side++)
+    {
+      NSWindow *window = [self windowWithFrame: NSMakeRect (60, 200, 360, 200)
+                                         title: [NSString stringWithFormat: @"Probe Hover %@", names[side]]];
+      QuirkProbeLeftStripScrollView *scrollView = AUTORELEASE ([[QuirkProbeLeftStripScrollView alloc]
+        initWithFrame: NSMakeRect (10, 10, 280, 180)]);
+      NSView *document = AUTORELEASE ([[NSView alloc] initWithFrame: NSMakeRect (0, 0, 280, 1000)]);
+      NSString *phases[3] = { @"laid out", @"resized", @"tiled 3x" };
+      int phase;
+
+      scrollView->keepRight = (side == 0);
+      scrollView->byOrigin = (side == 2);
+      [scrollView setHasVerticalScroller: YES];
+      [scrollView setBorderType: NSBezelBorder];
+      [document setAutoresizingMask: NSViewWidthSizable];
+      [scrollView setDocumentView: document];
+      [[window contentView] addSubview: scrollView];
+      [window orderFront: nil];
+      [scrollView tile];
+      [window display];
+      for (phase = 0; phase < 3; phase++)
+        {
+          NSUInteger enteredCount = 0, staleCount = 0;
+          NSInteger width;
+
+          if (phase == 1)
+            {
+              [scrollView setFrameSize: NSMakeSize (330, 180)];
+              [window display];
+            }
+          else if (phase == 2)
+            {
+              [scrollView tile];
+              [scrollView tile];
+              [scrollView tile];
+              [window display];
+            }
+          width = [self overlayHoverWidth: scrollView window: window entered: &enteredCount stale: &staleCount];
+          [parts addObject: [NSString stringWithFormat: @"%@ %@ (strip %@): entered %lu, at the other side %lu, slider %ld px",
+            names[side], phases[phase], NSStringFromRect ([[scrollView verticalScroller] frame]),
+            (unsigned long)enteredCount, (unsigned long)staleCount, (long)width]];
+          if (enteredCount != 1 || staleCount != 0 || width < 7)
+            ok = NO;
+        }
+      [window orderOut: nil];
+    }
+  if (ok)
+    [self pass: @"overlay-left-hover" detail: [parts componentsJoinedByString: @"; "]];
+  else
+    [self fail: @"overlay-left-hover" detail: [parts componentsJoinedByString: @"; "]];
 }
 
 /* A window manager asked to close a header-bar window (Alt+F4) kills the
@@ -10607,6 +16296,15 @@ QuirkProbeShownRingPixels (NSView *content, NSView *control)
   RELEASE (toolTip);
 }
 
+/* A view rect in points, from the bottom-left (the tab bar isn't
+   flipped), as a pixel rect from the top-left of a bitmap at `px` pixels a
+   point of a view `height` points high. */
+static NSRect
+QuirkProbeScaledRect (NSRect r, CGFloat px, CGFloat height)
+{
+  return NSMakeRect (NSMinX (r) * px, (height - NSMaxY (r)) * px, NSWidth (r) * px, NSHeight (r) * px);
+}
+
 /* Whether `area` has a pixel at least `contrast` from
    `base` (the sum of the channels' differences). */
 static BOOL
@@ -10653,6 +16351,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   NSUInteger background[3], fill[3], edge[3], separator[3];
   unsigned int wantBar, wantFill, wantSeparator;
   NSInteger y, separatorX;
+  CGFloat px;
   BOOL heightOK, colourOK, outlineOK, separatorOK, closeOK, closeShown, closeHidden;
   NSString *style;
   int i;
@@ -10689,7 +16388,10 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   t2 = [bar rectForTabAtIndex: 2];
   close0 = [bar closeButtonRectForTabAtIndex: 0];
   close1 = [bar closeButtonRectForTabAtIndex: 1];
-  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0);
+  /* The bitmap is in device pixels at a scale factor; tab rects are in
+     points. */
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0 * px);
 
   /* Height and layout. */
   heightOK = fabs (NSHeight ([bar frame]) - 40.0) < 0.01
@@ -10698,10 +16400,10 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   /* Colours: the bar's background between the last tab and "+" is the
      gap; the selected tab's inside a little in from its left edge; its
      edge pixel; the separator between tabs 2 and 3. */
-  QuirkProbePixelAt (rep, (NSInteger)NSMaxX (t2) + 2, y, background);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0) + 12, y, fill);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0), y, edge);
-  separatorX = (NSInteger)floor (NSMinX (t2) - 2.5);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX (t2) + 2) * px), y, background);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), y, fill);
+  QuirkProbePixelAt (rep, (NSInteger)ceil (NSMinX (t0) * px), y, edge);
+  separatorX = (NSInteger)floor ((NSMinX (t2) - 2.5) * px);
   QuirkProbePixelAt (rep, separatorX, y, separator);
   if (dark)
     {
@@ -10725,9 +16427,9 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   /* The close button: the selected tab's has its X; the unselected tab's
      rect is empty and nothing is drawn where the button would be. */
   closeShown = NSIsEmptyRect (close0) == NO
-    && QuirkProbeInkIn (rep, NSInsetRect (close0, 6, 6), fill, 150);
+    && QuirkProbeInkIn (rep, QuirkProbeScaledRect (NSInsetRect (close0, 6, 6), px, NSHeight ([bar bounds])), fill, 150);
   closeHidden = NSIsEmptyRect (close1)
-    && QuirkProbeInkIn (rep, NSMakeRect (NSMaxX (t1) - 22, y - 6, 12, 12), background, 150) == NO;
+    && QuirkProbeInkIn (rep, NSMakeRect ((NSMaxX (t1) - 22) * px, y - 6 * px, 12 * px, 12 * px), background, 150) == NO;
   closeOK = closeShown && closeHidden;
   for (i = 0; i < 3; i++)
     {
@@ -10831,6 +16533,153 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
     }
 }
 
+/* #845 item 5: the hovered, pressed and close-button states, set on the
+   bar as the pointer would (its ivars, by key), at any scale. The fills
+   are libadwaita's alpha(currentColor, …) over the bar: measured against
+   the bar and the selected tab (0.10), so the check needs no colour table
+   per style: hover 0.07, pressed 0.16; a close button's hover circle is
+   0.07 more over the tab's own fill. */
+static double
+QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double unit[3])
+{
+  double best = 0.0, weight = 0.0;
+  int c;
+
+  /* The channel with the largest bar-to-foreground distance decides. */
+  for (c = 0; c < 3; c++)
+    if (fabs (unit[c]) > weight)
+      {
+        weight = fabs (unit[c]);
+        best = ((double)at[c] - (double)bar[c]) / unit[c];
+      }
+  return best;
+}
+
+- (void) setTabBar: (NSView *)bar hovered: (NSInteger)hovered pressed: (NSInteger)pressed
+      closeHovered: (BOOL)closeHovered closePressed: (BOOL)closePressed
+{
+  [bar setValue: [NSNumber numberWithInteger: hovered] forKey: @"_hoveredTab"];
+  [bar setValue: [NSNumber numberWithInteger: pressed] forKey: @"_pressedTab"];
+  [bar setValue: [NSNumber numberWithBool: closeHovered] forKey: @"_closeHovered"];
+  [bar setValue: [NSNumber numberWithBool: closePressed] forKey: @"_closePressed"];
+  [bar setNeedsDisplay: YES];
+  [[bar window] display];
+}
+
+- (void) checkWindowTabStates
+{
+  typedef NSView *(*BarFunction)(NSWindow *);
+  BarFunction barFor = (BarFunction)dlsym (RTLD_DEFAULT, "GSWindowTabBarViewForWindow");
+  NSWindow *windows[3];
+  NSView *bar = nil;
+  NSBitmapImageRep *rep;
+  NSRect t0, t1, close;
+  NSUInteger barRGB[3], selected[3], at[3];
+  double unit[3], hover, pressed, closeOnSelected, closeOnHovered, closePressed;
+  CGFloat px, sh, y;
+  NSInteger i;
+  BOOL ok;
+  NSString *detail;
+
+  if (barFor == NULL || [NSWindow instancesRespondToSelector: @selector(addTabbedWindow:ordered:)] == NO)
+    {
+      [self fail: @"window-tabs-states" detail: @"the tabbing code isn't in the theme"];
+      return;
+    }
+  for (i = 0; i < 3; i++)
+    {
+      windows[i] = [self windowWithFrame: NSMakeRect (80 + 20 * i, 80, 500, 200)
+                                   title: [NSString stringWithFormat: @"Probe States %ld", (long)i + 1]];
+      [windows[i] setTabbingIdentifier: @"QuirkProbeStateTabs"];
+    }
+  [windows[0] makeKeyAndOrderFront: nil];
+  [windows[0] addTabbedWindow: windows[1] ordered: NSWindowAbove];
+  [windows[1] addTabbedWindow: windows[2] ordered: NSWindowAbove];
+  [[windows[0] tabGroup] setSelectedWindow: windows[0]];
+  bar = barFor (windows[0]);
+  NS_DURING
+    {
+      [self setTabBar: bar hovered: -1 pressed: -1 closeHovered: NO closePressed: NO];
+    }
+  NS_HANDLER
+    {
+      bar = nil;
+    }
+  NS_ENDHANDLER
+  if (bar == nil)
+    {
+      [self fail: @"window-tabs-states" detail: @"no bar, or its hover state can't be set"];
+      for (i = 0; i < 3; i++)
+        [windows[i] orderOut: nil];
+      return;
+    }
+
+  /* Reference: the bar and the selected tab, nothing hovered. */
+  rep = QuirkProbeRender (bar);
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  sh = NSHeight ([bar bounds]);
+  t0 = [bar rectForTabAtIndex: 0];
+  t1 = [bar rectForTabAtIndex: 1];
+  y = sh / 2.0 * px;
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX ([bar rectForTabAtIndex: 2]) + 2) * px), (NSInteger)y, barRGB);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), (NSInteger)y, selected);
+  for (i = 0; i < 3; i++)
+    unit[i] = ((double)selected[i] - (double)barRGB[i]) / 0.10;   /* foreground - bar */
+
+  /* Tab 2 hovered, then pressed: its inside, clear of the title. */
+  [self setTabBar: bar hovered: 1 pressed: -1 closeHovered: NO closePressed: NO];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), (NSInteger)y, at);
+  hover = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 1 pressed: 1 closeHovered: NO closePressed: NO];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), (NSInteger)y, at);
+  pressed = QuirkProbeTabStep (at, barRGB, unit);
+
+  /* The close button's hover circle: below its centre, off the cross's
+     arms (4 pt), inside the 12 pt radius. On the selected tab, on a
+     hovered one, and pressed on the selected one. */
+  [self setTabBar: bar hovered: 0 pressed: -1 closeHovered: YES closePressed: NO];
+  close = [bar closeButtonRectForTabAtIndex: 0];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+  closeOnSelected = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 0 pressed: 0 closeHovered: YES closePressed: YES];
+  rep = QuirkProbeRender (bar);
+  QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+  closePressed = QuirkProbeTabStep (at, barRGB, unit);
+  [self setTabBar: bar hovered: 1 pressed: -1 closeHovered: YES closePressed: NO];
+  close = [bar closeButtonRectForTabAtIndex: 1];
+  rep = QuirkProbeRender (bar);
+  if (NSIsEmptyRect (close))
+    closeOnHovered = -1.0;
+  else
+    {
+      QuirkProbePixelAt (rep, (NSInteger)(NSMidX (close) * px), (NSInteger)((sh - NSMidY (close) + 8) * px), at);
+      closeOnHovered = QuirkProbeTabStep (at, barRGB, unit);
+    }
+  [self setTabBar: bar hovered: -1 pressed: -1 closeHovered: NO closePressed: NO];
+  [self saveWindow: windows[0] named: @"window-tabs-states"];
+  for (i = 0; i < 3; i++)
+    [windows[i] orderOut: nil];
+
+  /* Wanted, as fractions of the way from the bar to the foreground:
+     hover 0.07, pressed 0.16, close hover on the selected tab
+     0.10 + 0.07 × 0.90 = 0.163, pressed 0.10 + 0.16 × 0.90 = 0.244, on a
+     hovered tab 0.07 + 0.07 × 0.93 = 0.135. ±0.015 (about 3 levels). */
+  ok = fabs (hover - 0.07) <= 0.015 && fabs (pressed - 0.16) <= 0.015
+    && fabs (closeOnSelected - 0.163) <= 0.015 && fabs (closePressed - 0.244) <= 0.015
+    && fabs (closeOnHovered - 0.135) <= 0.015;
+  detail = [NSString stringWithFormat: @"bar %@, selected %@; steps from the bar to the foreground: hover %.3f (want 0.070), "
+    @"pressed %.3f (want 0.160), close hover on the selected tab %.3f (want 0.163), close pressed %.3f (want 0.244), "
+    @"close hover on a hovered tab %.3f (want 0.135); %g px/pt",
+    QuirkProbeHex (barRGB), QuirkProbeHex (selected), hover, pressed, closeOnSelected, closePressed, closeOnHovered, px];
+  if (ok)
+    [self pass: @"window-tabs-states" detail: detail];
+  else
+    [self fail: @"window-tabs-states" detail: detail];
+}
+
 - (void) checkWindowTabsDragAndFade
 {
   typedef NSView *(*BarFunction)(NSWindow *);
@@ -10842,7 +16691,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   NSRect t0, t1, close1;
   NSUInteger barRGB[3], selected[3], dragged[3];
   NSInteger y, i;
-  CGFloat slotX;
+  CGFloat slotX, px;
   double selectedStep, draggedStep;
   BOOL dragOK, closeOK;
   NSImage *canvas;
@@ -10899,10 +16748,11 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   t0 = [bar rectForTabAtIndex: 0];
   t1 = [bar rectForTabAtIndex: 1];
   close1 = [bar closeButtonRectForTabAtIndex: 1];
-  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0);
-  QuirkProbePixelAt (rep, (NSInteger)NSMaxX ([bar rectForTabAtIndex: 2]) + 2, y, barRGB);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t0) + 12, y, selected);
-  QuirkProbePixelAt (rep, (NSInteger)NSMinX (t1) + 12, y, dragged);
+  px = [rep pixelsWide] / NSWidth ([bar bounds]);
+  y = (NSInteger)(NSHeight ([bar bounds]) / 2.0 * px);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMaxX ([bar rectForTabAtIndex: 2]) + 2) * px), y, barRGB);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t0) + 12) * px), y, selected);
+  QuirkProbePixelAt (rep, (NSInteger)((NSMinX (t1) + 12) * px), y, dragged);
   [self saveWindow: windows[0] named: @"window-tabs-drag"];
   [bar setValue: [NSNumber numberWithBool: NO] forKey: @"_dragging"];
   for (i = 0; i < 3; i++)
@@ -10913,7 +16763,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   draggedStep = (double)((long)dragged[0] - (long)barRGB[0]);
   dragOK = fabs (selectedStep) >= 8 && fabs (draggedStep - 1.9 * selectedStep) <= 4.0;
   closeOK = NSIsEmptyRect (close1) == NO
-    && QuirkProbeInkIn (rep, NSInsetRect (close1, 6, 6), dragged, 150);
+    && QuirkProbeInkIn (rep, QuirkProbeScaledRect (NSInsetRect (close1, 6, 6), px, NSHeight ([bar bounds])), dragged, 150);
   detail = [NSString stringWithFormat: @"bar %@, selected %@, dragged %@ (red %+.0f against the selected's %+.0f; want 1.9 times); "
     @"dragged tab's close button %@",
     QuirkProbeHex (barRGB), QuirkProbeHex (selected), QuirkProbeHex (dragged), draggedStep, selectedStep,
@@ -10970,6 +16820,107 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
 
 - (void) checkFirstWindows: (NSTimer *)timer
 {
+  /* -ProbeOnly dialog-ownership: Trellis dialogs' dim, who owns it. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-ownership"])
+    {
+      [self checkDialogOverlayOwnership];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly dialog-redraw: a dialog's dim when part of the window repaints. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-redraw"])
+    {
+      [self checkDialogDimPartialRedraw];
+      [self checkDialogDimSameWindow];
+      [self checkDialogDimLifetime];
+      [self checkDialogDimPanelMoved];
+      [self checkDialogDimGuard];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly dialog-nesting: direct display nested across siblings and
+     windows, a dialog ending or an exception inside a draw, a resize. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-nesting"])
+    {
+      [self checkDialogDimDirectNesting];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly dialog-gaps: nesting, clipping, direct display, corners
+     that follow content, and theme teardown (last: it switches themes). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"dialog-gaps"])
+    {
+      [self checkDialogDimNestedClipped];
+      [self checkDialogDimDirectDisplay];
+      [self checkDialogDimCornersFollowContent];
+      [self checkDialogDimSchemeSwitch];
+      [self checkDialogDimThemeTeardown];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly overlay-sides: the overlay slider on a right and a left strip. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"overlay-sides"])
+    {
+      [self checkOverlayScrollers];
+      [self checkOverlayScrollerSides];
+      [self checkOverlayLeftCursor];
+      [self checkOverlayLeftHover];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly popup-keys: arrows in an open pop-up (F-M1). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menubar-long"])
+    {
+      [self checkMenuBarLong];
+      [self finish];
+      return;
+    }
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"popup-keys"])
+    {
+      [self checkPopUpKeys];
+      [self checkPopUpKeysScrolled];
+      [self checkPopUpKeysMouseOpened];
+      [self checkPopUpKeysLong];
+      [self checkPopUpKeysLongDeep];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly menu-keys: keys and the ☰ menu (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-keys"])
+    {
+      [self checkMenuKeys];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly menu-ticks: ☰'s ticked items (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-ticks"])
+    {
+      [self checkPrimaryMenuTicks];
+      [self checkPrimaryMenuTickStates];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly context-return: a context menu's item chosen with Return. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"context-return"])
+    {
+      [self checkContextMenuReturn];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly menu-state: ☰'s copies as an action's sender (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"menu-state"])
+    {
+      [self checkPrimaryMenuStateSync];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly primary-long: a long ☰ walked by keys (with -GnomeThemeMenuStyle primary). */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"primary-long"])
+    {
+      [self checkPrimaryMenuLong];
+      [self finish];
+      return;
+    }
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"file-chooser"])
     {
       [self checkFileChooser];
@@ -11076,6 +17027,24 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self finish];
       return;
     }
+  /* -ProbeOnly window-tabs: the window tab bar's checks alone, for runs
+     at a scale factor and in each style. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"window-tabs"])
+    {
+      [self checkWindowTabs];
+      [self checkWindowTabsDragAndFade];
+      [self checkWindowTabTitleWidth];
+      [self checkWindowTabStates];
+      [self finish];
+      return;
+    }
+  /* -ProbeOnly toolbar-visibility: the animated toolbar show and hide. */
+  if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"toolbar-visibility"])
+    {
+      [self checkToolbarVisibilityAnimation];
+      [self finish];
+      return;
+    }
   /* -ProbeOnly toolbar-overflow: the » menu by visibilityPriority, in a
      window's toolbar and (with the theme's decorations) the header bar. */
   if ([[[NSUserDefaults standardUserDefaults] stringForKey: @"ProbeOnly"] isEqualToString: @"toolbar-overflow"])
@@ -11105,6 +17074,9 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
       [self checkMenuSeparatorAndShortcut];
       [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayScrollerSides];
+  [self checkOverlayLeftCursor];
+  [self checkOverlayLeftHover];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
@@ -11194,6 +17166,7 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkMenuBar];
   [self checkMenuBarClick];
   [self checkToolbarEdges];
+  [self checkToolbarEdgeFallbackControl];
   [self checkToolbarHover];
   [self checkPopUpButton];
   [self checkPopUpClick];
@@ -11236,6 +17209,9 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkWindowManagerClose];
   [self checkTemplateImages];
   [self checkOverlayScrollers];
+  [self checkOverlayScrollerSides];
+  [self checkOverlayLeftCursor];
+  [self checkOverlayLeftHover];
   [self checkOverlayContentSize];
   [self checkOverlayScrollerCursor];
   [self checkAutohiddenScrollerCursor];
@@ -11296,6 +17272,13 @@ QuirkProbeInkIn(NSBitmapImageRep *rep, NSRect area, const NSUInteger base[3], lo
   [self checkDropDownList];
   [self checkDropDownEmpty];
   [self checkSourceList];
+  [self checkDialogOverlayOwnership];
+  [self checkDialogDimPartialRedraw];
+  [self checkDialogDimSameWindow];
+  [self checkDialogDimLifetime];
+  [self checkDialogDimPanelMoved];
+  [self checkDialogDimGuard];
+  [self checkDialogDimDirectNesting];
 
   /* Auxiliary windows made after launch: a Settings window, a window whose
      delegate turns the menu bar off, and a Preferences window whose

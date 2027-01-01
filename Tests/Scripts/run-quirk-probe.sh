@@ -219,8 +219,11 @@ if [ -n "$OUTPUT" ]; then
 fi
 
 RESULTS="$(mktemp --suffix=.quirk-probe.out)"
+# The whole probe takes about 57s on a laptop (check-quirks' four full
+# runs, 2026-12-29), so 60s left no room: a slow run was killed after its
+# last check with no SUMMARY. QUIRK_PROBE_TIMEOUT changes the limit.
 set +e
-"${PROBE_ENV[@]}" timeout 60 "$PROBE" "${PROBE_ARGS[@]}" >"$RESULTS" 2>>"$LOG"
+"${PROBE_ENV[@]}" timeout "${QUIRK_PROBE_TIMEOUT:-120}" "$PROBE" "${PROBE_ARGS[@]}" >"$RESULTS" 2>>"$LOG"
 STATUS=$?
 set -e
 cat "$RESULTS"

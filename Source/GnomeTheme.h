@@ -54,6 +54,11 @@ void GnomeThemeDrawApplicationMenuIcon(NSRect rect, NSColor *color);
 /* YES when the app asked for GNOME's primary menu instead of a menu bar
    (the GnomeThemeMenuStyle default set to "primary"). */
 BOOL GnomeThemeUsesPrimaryMenu(void);
+/* F10: opens the window's ☰ menu; NO when it has none. */
+BOOL GnomeThemeOpenPrimaryMenuFromKeyboard(NSWindow *window);
+/* YES when `event` is the held Escape or Return that closed a menu (a
+   repeat, or its first key-up), to be dropped. */
+BOOL GnomeThemeHeldMenuKeySwallows(NSEvent *event);
 /* Where a context menu opened at `point` goes: GTK's place by the pointer,
    kept on `screen` (#20). */
 NSPoint GnomeThemeContextMenuOrigin(NSPoint point, NSSize size, NSRect screen);
@@ -87,6 +92,8 @@ void GnomeThemeSystemFontsDidChange(void);
    shadow (GnomeThemeSheets.m). */
 void GnomeThemeSheetsStart(void);
 void GnomeThemeSheetsStop(void);
+/* Dialog panels read their corners again after a settings change. */
+void GnomeThemeSheetsDesktopSettingsChanged(void);
 /* A sheet's outline: square at the top, where it meets its window's bar,
    rounded at the bottom. */
 NSBezierPath *GnomeThemeSheetOutline(NSRect rect, CGFloat radius);
@@ -157,6 +164,7 @@ NSColor *GnomeThemeHeaderBarTextColor(NSWindow *window);
    outside it, or Escape is pressed. Call it after the click that opens it
    has been released. */
 void GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned);
+void GnomeThemeTrackMenuUnder(NSMenu *menu, NSPoint corner, BOOL rightAligned, CGFloat buttonTop);
 /* A press on a narrow menu bar's overflow button (#25), from
    GnomeThemeMenusAndData.m: handles it and returns YES, or returns NO when
    the press is elsewhere. */

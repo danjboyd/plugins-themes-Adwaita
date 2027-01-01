@@ -29,6 +29,7 @@
    Services keep working; the copy is made each time it opens, so it shows
    the menu as it is then. */
 
+#include <math.h>
 #import "../GnomeTheme.h"
 #import "../Settings/GnomeThemeMetrics.h"
 
@@ -105,6 +106,213 @@ GnomeThemePrimaryBarHeightForWindow(NSWindow *window)
   return GnomeThemePrimaryBarHeight;
 }
 
+/* -[NSMenuItem copy] copies the state images too, and a copied default
+   checkmark no longer counts as the default one (it's told by identity), so
+   it was drawn as the stock black image. The copies use the originals'. */
+static void
+GnomeThemeShareStateImages(NSMenuItem *item, NSMenuItem *copy)
+{
+  NSArray *items = [[item submenu] itemArray];
+  NSArray *copies = [[copy submenu] itemArray];
+  NSUInteger i;
+
+  [copy setOnStateImage: [item onStateImage]];
+  [copy setOffStateImage: [item offStateImage]];
+  [copy setMixedStateImage: [item mixedStateImage]];
+  if ([items count] != [copies count])
+    {
+      return;
+    }
+  for (i = 0; i < [items count]; i++)
+    {
+      GnomeThemeShareStateImages ([items objectAtIndex: i], [copies objectAtIndex: i]);
+    }
+}
+
+/* ☰ shows copies of the menu bar's items, and an item's action gets
+   its copy as the sender. An action that sets [sender state] (a toggle,
+   as many apps write) changed only the copy, so the app's own item kept
+   its old state and the next ☰ showed it again. For one opening of ☰ each
+   copy, submenus included, is linked to its original and the menu holding
+   it. Around each action (libs-gui's will- and did-send notifications,
+   posted at once before and after it) both states are read; a change the
+   action made to its sender is copied to the original only when the
+   original is still in that menu and its own state didn't change during
+   the action (the app's change wins). Validation, disabled items (no
+   action is sent) and a dismissed menu change nothing.
+
+   Each opening has its own links. Only ☰ itself and, when Return chose an
+   item, the queued run of that item hold them: the links and observers
+   end when the last of those lets go, whether the item runs, is cancelled
+   or ☰ opens again before it runs. */
+@interface GnomeThemePrimaryMenuLink : NSObject
+{
+@public
+  NSMenuItem *original;   /* retained */
+  NSMenu *menu;           /* retained: the menu the original was in */
+  NSInteger copyBefore;
+  NSInteger originalBefore;
+  BOOL armed;
+}
+@end
+
+@implementation GnomeThemePrimaryMenuLink
+- (void) dealloc
+{
+  RELEASE (original);
+  RELEASE (menu);
+  [super dealloc];
+}
+@end
+
+@interface GnomeThemePrimaryMenuStateSync : NSObject
+{
+  NSMapTable *_links;     /* copy (retained) -> GnomeThemePrimaryMenuLink */
+  NSMapTable *_copies;    /* original (retained) -> its copy (retained) */
+}
+- (void) linkItem: (NSMenuItem *)item toCopy: (NSMenuItem *)copy;
+- (void) willSend: (NSNotification *)notification;
+- (void) didSend: (NSNotification *)notification;
+- (void) itemChanged: (NSNotification *)notification;
+- (void) stop;
+@end
+
+/* The links of the ☰ being copied and tracked (not retained: ☰ holds
+   them), or nil. */
+static GnomeThemePrimaryMenuStateSync *GnomeThemePrimaryStateSync = nil;
+
+@implementation GnomeThemePrimaryMenuStateSync
+
+- (id) init
+{
+  if ((self = [super init]) != nil)
+    {
+      _links = RETAIN ([NSMapTable mapTableWithStrongToStrongObjects]);
+      _copies = RETAIN ([NSMapTable mapTableWithStrongToStrongObjects]);
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(willSend:)
+                                                   name: NSMenuWillSendActionNotification object: nil];
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(didSend:)
+                                                   name: NSMenuDidSendActionNotification object: nil];
+      [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(itemChanged:)
+                                                   name: NSMenuDidChangeItemNotification object: nil];
+    }
+  return self;
+}
+
+- (void) linkItem: (NSMenuItem *)item toCopy: (NSMenuItem *)copy
+{
+  GnomeThemePrimaryMenuLink *link;
+  NSArray *items = [[item submenu] itemArray];
+  NSArray *copies = [[copy submenu] itemArray];
+  NSUInteger i;
+
+  if (item == nil || copy == nil || [item menu] == nil)
+    return;
+  link = AUTORELEASE ([GnomeThemePrimaryMenuLink new]);
+  link->original = RETAIN (item);
+  link->menu = RETAIN ([item menu]);
+  [_links setObject: link forKey: copy];
+  [_copies setObject: copy forKey: item];
+  if ([items count] == [copies count])
+    {
+      for (i = 0; i < [items count]; i++)
+        [self linkItem: [items objectAtIndex: i] toCopy: [copies objectAtIndex: i]];
+    }
+}
+
+- (void) willSend: (NSNotification *)notification
+{
+  NSMenuItem *copy = [[notification userInfo] objectForKey: @"MenuItem"];
+  GnomeThemePrimaryMenuLink *link = (copy != nil) ? [_links objectForKey: copy] : nil;
+
+  if (link == nil)
+    return;
+  link->copyBefore = [copy state];
+  link->originalBefore = [link->original state];
+  link->armed = YES;
+}
+
+- (void) didSend: (NSNotification *)notification
+{
+  NSMenuItem *copy = [[notification userInfo] objectForKey: @"MenuItem"];
+  GnomeThemePrimaryMenuLink *link = (copy != nil) ? [_links objectForKey: copy] : nil;
+  NSInteger state;
+
+  if (link == nil || link->armed == NO)
+    return;
+  link->armed = NO;
+  state = [copy state];
+  if (state != link->copyBefore
+    && [link->original state] == link->originalBefore
+    && [link->original menu] == link->menu
+    && [link->menu indexOfItem: link->original] >= 0)
+    {
+      [link->original setState: state];
+    }
+}
+
+/* The app changed an original while ☰ shows its copy (libs-gui's
+   -itemChanged:, posted by the original's own menu): the copy takes the
+   original's state, so the open ☰ shows it. Only the state; never while
+   that copy's own action is being sent (-didSend: settles that). The copy
+   changing posts for ☰'s menu, which holds no originals. */
+- (void) itemChanged: (NSNotification *)notification
+{
+  NSMenu *menu = [notification object];
+  NSInteger index = [[[notification userInfo] objectForKey: @"NSMenuItemIndex"] integerValue];
+  NSMenuItem *original, *copy;
+  GnomeThemePrimaryMenuLink *link;
+
+  if (index < 0 || index >= [menu numberOfItems])
+    return;
+  original = (NSMenuItem *)[menu itemAtIndex: index];
+  copy = [_copies objectForKey: original];
+  link = (copy != nil) ? [_links objectForKey: copy] : nil;
+  if (link == nil || link->armed || link->menu != menu)
+    return;
+  if ([copy state] != [original state])
+    [copy setState: [original state]];
+}
+
+- (void) stop
+{
+  [[NSNotificationCenter defaultCenter] removeObserver: self];
+  [_links removeAllObjects];
+  [_copies removeAllObjects];
+}
+
+- (void) dealloc
+{
+  /* The last holder let go: ☰ without a chosen item, or that item's run
+     (done or cancelled). */
+  [[NSNotificationCenter defaultCenter] removeObserver: self];
+  RELEASE (_links);
+  RELEASE (_copies);
+  [super dealloc];
+}
+
+@end
+
+/* An item Return chose, queued to run once its menu has closed, with the
+   links of the ☰ it came from (nil for other menus). The run loop holds
+   it until it runs or is cancelled. */
+@interface GnomeThemeChosenRun : NSObject
+{
+@public
+  NSMenuItem *item;
+  GnomeThemePrimaryMenuStateSync *sync;
+}
+@end
+
+@implementation GnomeThemeChosenRun
+- (void) dealloc
+{
+  RELEASE (item);
+  RELEASE (sync);
+  [super dealloc];
+}
+@end
+
 static NSMenu *
 GnomeThemeCopyPrimaryMenu(void)
 {
@@ -124,6 +332,8 @@ GnomeThemeCopyPrimaryMenu(void)
           continue;
         }
       copy = [item copy];
+      GnomeThemeShareStateImages (item, copy);
+      [GnomeThemePrimaryStateSync linkItem: item toCopy: copy];
       [primary addItem: copy];
       RELEASE (copy);
     }
@@ -138,6 +348,8 @@ GnomeThemeCopyPrimaryMenu(void)
         {
           NSMenuItem *copy = [item copy];
 
+          GnomeThemeShareStateImages (item, copy);
+          [GnomeThemePrimaryStateSync linkItem: item toCopy: copy];
           [primary addItem: copy];
           RELEASE (copy);
         }
@@ -186,49 +398,468 @@ GnomeThemeEndMenuTracking(NSMenu *menu, NSTimeInterval timestamp)
   GnomeThemeSpareSession = GnomeThemeTrackingSession;
 }
 
-/* Escape closes a menu, as it closes GNOME's popovers. GNUstep's menu
-   tracking ignores keys, so a timer in the tracking mode looks for it.
-   Other keys stay queued for the window. */
+/* Keyboard navigation in an open menu, as in a GNOME popover (F-M3).
+   GNUstep's menu tracking ignores keys, so a timer in the tracking mode
+   takes them: every key pressed while a menu is open is the menu's.
+   - Up and Down move between the items that can be chosen (not disabled,
+     hidden or separators), wrapping at the ends;
+   - Right or Return on a submenu's item opens it, at its first item;
+     Left closes it again;
+   - Return on any other item closes the menu and then runs that item,
+     once, with the responder chain the menu was opened from;
+   - Escape closes the whole menu and runs nothing;
+   - anything else is dropped, rather than reach the window after the menu
+     closes (typed text in a field, Return on the default button, a
+     shortcut run late).
+   The pointer takes the highlight back only when it moves: see
+   GnomeThemeKeyNavActive. The menu bar itself keeps to Escape. */
+static NSMenuView *GnomeThemeTrackingRootView;
+/* YES from a navigation key until the pointer moves; the pointer's place
+   at that key. */
+static BOOL GnomeThemeKeyNavActive = NO;
+static NSPoint GnomeThemeKeyNavPointer;
+/* The submenu the keys opened, and the item Return chose. */
+static NSMenu *GnomeThemeKeyOpenedMenu = nil;
+static NSMenuItem *GnomeThemeKeyChosenItem = nil;
+
+static BOOL
+GnomeThemeMenuItemCanBeChosen (NSMenuItem *item)
+{
+  return item != nil && [item isSeparatorItem] == NO && [item isEnabled]
+    && ([item respondsToSelector: @selector(isHidden)] == NO || [(id)item isHidden] == NO);
+}
+
+/* The next item that can be chosen from `index` in `step` direction,
+   wrapping; -1 from nothing. -1 when there is none. */
+static NSInteger
+GnomeThemeMenuNextIndex (NSMenu *menu, NSInteger index, NSInteger step)
+{
+  NSInteger count = [menu numberOfItems];
+  NSInteger n, i;
+
+  if (count == 0)
+    return -1;
+  i = (index < 0) ? (step > 0 ? -1 : count) : index;
+  for (n = 0; n < count; n++)
+    {
+      i = (i + step + count) % count;
+      if (GnomeThemeMenuItemCanBeChosen ((NSMenuItem *)[menu itemAtIndex: i]))
+        return i;
+    }
+  return -1;
+}
+
+/* The menu the keys act on: the deepest open one that has a highlighted
+   item or that the keys opened. */
+static NSMenu *
+GnomeThemeKeyMenu (NSMenu *root)
+{
+  NSMenu *active = root;
+  NSMenu *menu = [root attachedMenu];
+
+  while (menu != nil && [[[menu menuRepresentation] window] isVisible])
+    {
+      /* A menu bar's open menu takes the keys before any row is
+         highlighted in it, as GTK's: Down goes to its first row. */
+      if (menu == GnomeThemeKeyOpenedMenu || [[menu menuRepresentation] highlightedItemIndex] >= 0
+        || (active == root && [GnomeThemeTrackingRootView isHorizontal]))
+        active = menu;
+      menu = [menu attachedMenu];
+    }
+  return active;
+}
+
+/* libs-gui's, private (the csd series' long-menu scrolling; not in every
+   libs-gui): brings a row of a menu taller than the screen into view. */
+@protocol GnomeThemePrimaryMenuScrolling
+- (void) _scrollItemToVisible: (NSInteger)index;
+@end
+
+/* A row the keys moved to: highlighted and, in a menu that scrolls,
+   brought into view, as libs-gui's and F-M1's arrows in a pop-up opened
+   from the keyboard do. The submenu goes first: libs-gui's scroll would
+   otherwise detach it and clear the highlight. */
+static void
+GnomeThemeMenuHighlight (NSMenu *menu, NSInteger index)
+{
+  NSMenuView *view = [menu menuRepresentation];
+
+  if ([menu attachedMenu] != nil)
+    [view detachSubmenu];
+  [view setHighlightedItemIndex: index];
+  if (index >= 0 && [view respondsToSelector: @selector(_scrollItemToVisible:)])
+    [(id<GnomeThemePrimaryMenuScrolling>)view _scrollItemToVisible: index];
+}
+
+
+/* The Escape or Return that closed a menu, while it's held: X11 marks no
+   key-down as a repeat (libs-back), and a held key comes as key-downs, or
+   key-up and key-down pairs with the same time. Its repeats and first
+   key-up are dropped, so they don't reach the field, the default button
+   or a modal session the menu's item opened. A fresh press goes through:
+   a key-down after its key-up at another time, or after another key, the
+   app losing focus, or a second with none of this key. Kept when another
+   window of the app takes key: an alert the item opened must not get the
+   held Return (a fresh press there before its key-up is dropped once). */
+static BOOL GnomeThemeHeldKeyArmed = NO;
+static unsigned short GnomeThemeHeldKeyCode = 0;
+static NSTimeInterval GnomeThemeHeldKeyLast = 0;
+static NSTimeInterval GnomeThemeHeldKeyUpTime = -1;
+static NSTimeInterval GnomeThemeHeldKeyArmedAt = 0;
+
+@interface GnomeThemeHeldKeyObserver : NSObject
++ (void) appResigned: (NSNotification *)notification;
+@end
+
+@implementation GnomeThemeHeldKeyObserver
++ (void) appResigned: (NSNotification *)notification
+{
+  GnomeThemeHeldKeyArmed = NO;
+}
+@end
+
+static void
+GnomeThemeArmHeldKey (NSEvent *key)
+{
+  static BOOL observing = NO;
+
+  if (observing == NO)
+    {
+      [[NSNotificationCenter defaultCenter] addObserver: [GnomeThemeHeldKeyObserver class]
+                                               selector: @selector(appResigned:)
+                                                   name: NSApplicationDidResignActiveNotification
+                                                 object: nil];
+      observing = YES;
+    }
+  GnomeThemeHeldKeyArmed = YES;
+  GnomeThemeHeldKeyCode = [key keyCode];
+  GnomeThemeHeldKeyLast = [key timestamp];
+  GnomeThemeHeldKeyUpTime = -1;
+  GnomeThemeHeldKeyArmedAt = [NSDate timeIntervalSinceReferenceDate];
+}
+
+BOOL
+GnomeThemeHeldMenuKeySwallows (NSEvent *event)
+{
+  NSEventType type = [event type];
+  NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+
+  if (GnomeThemeHeldKeyArmed == NO || (type != NSKeyDown && type != NSKeyUp))
+    return NO;
+  if ([event keyCode] != GnomeThemeHeldKeyCode)
+    {
+      if (type == NSKeyDown)
+        GnomeThemeHeldKeyArmed = NO;
+      return NO;
+    }
+  /* Timestamps are the X server's; the timeout counts real time since
+     the last of this key seen. */
+  if (now - GnomeThemeHeldKeyArmedAt > 1.0)
+    {
+      GnomeThemeHeldKeyArmed = NO;
+      return NO;
+    }
+  if (type == NSKeyUp)
+    {
+      if (GnomeThemeHeldKeyUpTime >= 0)
+        {
+          GnomeThemeHeldKeyArmed = NO;   /* a second key-up: it's over */
+          return NO;
+        }
+      GnomeThemeHeldKeyUpTime = [event timestamp];
+      GnomeThemeHeldKeyArmedAt = now;
+      return YES;
+    }
+  if (GnomeThemeHeldKeyUpTime >= 0 && [event timestamp] != GnomeThemeHeldKeyUpTime)
+    {
+      GnomeThemeHeldKeyArmed = NO;       /* released, then pressed again */
+      return NO;
+    }
+  GnomeThemeHeldKeyUpTime = -1;          /* a repeat (alone, or a pair's down) */
+  GnomeThemeHeldKeyLast = [event timestamp];
+  GnomeThemeHeldKeyArmedAt = now;
+  return YES;
+}
+
+/* Handles one key pressed while `root` is tracked. YES when it ended
+   tracking. */
+static BOOL
+GnomeThemeMenuKey (NSMenu *root, NSEvent *key)
+{
+  NSString *characters = [key charactersIgnoringModifiers];
+  unichar c = [characters length] == 1 ? [characters characterAtIndex: 0] : 0;
+  NSMenu *menu;
+  NSMenuView *view;
+  NSInteger index;
+  NSMenuItem *item;
+
+  if (c == 0x1b)
+    {
+      if ([key type] == NSKeyDown)
+        GnomeThemeArmHeldKey (key);
+      GnomeThemeEndMenuTracking (root, [key timestamp]);
+      return YES;
+    }
+  if ([key type] != NSKeyDown
+    || ([key modifierFlags] & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask)) != 0)
+    return NO;
+  menu = GnomeThemeKeyMenu (root);
+  view = [menu menuRepresentation];
+  if ([view isHorizontal])
+    return NO;
+  index = [view highlightedItemIndex];
+  item = (index >= 0 && index < [menu numberOfItems]) ? (NSMenuItem *)[menu itemAtIndex: index] : nil;
+  switch (c)
+    {
+      case NSDownArrowFunctionKey:
+      case NSUpArrowFunctionKey:
+        {
+          NSInteger step = (c == NSDownArrowFunctionKey) ? 1 : -1;
+          NSInteger next;
+
+          /* A pop-up button's list, opened by a click: the keys start
+             from the chosen item and stop at the ends, as when it's
+             opened from the keyboard (F-M1) and as GtkDropDown's list.
+             Other menus wrap. */
+          if ([menu respondsToSelector: @selector(_ownedByPopUp)] && [(id)menu _ownedByPopUp])
+            {
+              NSInteger count = [menu numberOfItems];
+
+              if (index < 0 && [(id)menu respondsToSelector: @selector(_owningPopUp)])
+                index = [[(id)menu _owningPopUp] indexOfSelectedItem];
+              next = -1;
+              if (index < 0)
+                index = (step > 0) ? -1 : count;
+              for (index += step; index >= 0 && index < count; index += step)
+                {
+                  if (GnomeThemeMenuItemCanBeChosen ((NSMenuItem *)[menu itemAtIndex: index]))
+                    {
+                      next = index;
+                      break;
+                    }
+                }
+              /* Nothing further: the highlight stays where it is (the
+                 chosen item, shown, when nothing was highlighted yet). */
+              if (next < 0 && [view highlightedItemIndex] < 0
+                && [(id)menu respondsToSelector: @selector(_owningPopUp)])
+                next = [[(id)menu _owningPopUp] indexOfSelectedItem];
+            }
+          else
+            next = GnomeThemeMenuNextIndex (menu, index, step);
+
+          if (next >= 0)
+            GnomeThemeMenuHighlight (menu, next);
+          if (GnomeThemeKeyOpenedMenu != nil && [GnomeThemeKeyOpenedMenu supermenu] == menu)
+            GnomeThemeKeyOpenedMenu = nil;
+          break;
+        }
+      case NSRightArrowFunctionKey:
+      case NSCarriageReturnCharacter:
+      case NSEnterCharacter:
+      case NSNewlineCharacter:
+        if (GnomeThemeMenuItemCanBeChosen (item) && [item hasSubmenu])
+          {
+            NSMenu *submenu = [item submenu];
+
+            if ([menu attachedMenu] != submenu || [[[submenu menuRepresentation] window] isVisible] == NO)
+              [view attachSubmenuForItemAtIndex: index];
+            [[submenu menuRepresentation] setHighlightedItemIndex: GnomeThemeMenuNextIndex (submenu, -1, 1)];
+            GnomeThemeKeyOpenedMenu = submenu;
+          }
+        else if (c != NSRightArrowFunctionKey && GnomeThemeMenuItemCanBeChosen (item))
+          {
+            ASSIGN (GnomeThemeKeyChosenItem, item);
+            GnomeThemeArmHeldKey (key);
+            GnomeThemeEndMenuTracking (root, [key timestamp]);
+            return YES;
+          }
+        break;
+      case NSLeftArrowFunctionKey:
+        if (menu != root && [menu supermenu] != nil)
+          {
+            NSMenu *parent = [menu supermenu];
+            NSInteger owner = [parent indexOfItemWithSubmenu: menu];
+
+            /* Detaching clears the parent's highlight: its row keeps it. */
+            [[parent menuRepresentation] detachSubmenu];
+            [[parent menuRepresentation] setHighlightedItemIndex: owner];
+            GnomeThemeKeyOpenedMenu = (parent == root) ? nil : parent;
+          }
+        break;
+      default:
+        return NO;
+    }
+  GnomeThemeKeyNavActive = YES;
+  GnomeThemeKeyNavPointer = [NSEvent mouseLocation];
+  return NO;
+}
+
 @interface GnomeThemeMenuEscape : NSObject
 + (void) closeMenuOnEscape: (NSTimer *)timer;
++ (void) runChosen: (GnomeThemeChosenRun *)run;
 @end
 
 @implementation GnomeThemeMenuEscape
 
 + (void) closeMenuOnEscape: (NSTimer *)timer
 {
-  NSEvent *key = [NSApp nextEventMatchingMask: NSKeyDownMask
-                                    untilDate: [NSDate distantPast]
-                                       inMode: NSEventTrackingRunLoopMode
-                                      dequeue: NO];
-  NSMenu *menu = [timer userInfo];
+  NSMenu *root = (GnomeThemeTrackingRootView != nil) ? [GnomeThemeTrackingRootView menu] : [timer userInfo];
+  NSEvent *key;
 
-  if (key == nil || [[key charactersIgnoringModifiers] isEqualToString: [NSString stringWithFormat: @"%C", (unichar)0x1b]] == NO)
+  while ((key = [NSApp nextEventMatchingMask: NSKeyDownMask | NSKeyUpMask
+                                   untilDate: [NSDate distantPast]
+                                      inMode: NSEventTrackingRunLoopMode
+                                     dequeue: YES]) != nil)
     {
-      return;
+      if (GnomeThemeMenuDismissed == NO && GnomeThemeMenuKey (root, key))
+        {
+          [timer invalidate];
+          return;
+        }
     }
-  [NSApp nextEventMatchingMask: NSKeyDownMask
-                     untilDate: [NSDate distantPast]
-                        inMode: NSEventTrackingRunLoopMode
-                       dequeue: YES];
-  GnomeThemeEndMenuTracking (menu, [key timestamp]);
-  [timer invalidate];
 }
 
+/* After the menu has closed: the item Return chose, once. */
++ (void) runChosen: (GnomeThemeChosenRun *)run
+{
+  NSMenu *menu = [run->item menu];
+  NSInteger index = [menu indexOfItem: run->item];
+
+  if (index >= 0)
+    [menu performActionForItemAtIndex: index];
+  /* Done with its ☰'s links, whoever else still holds the run. */
+  [run->sync stop];
+}
+
+@end
+
+/* libs-gui's, private (the csd series' long menus): places a menu's
+   window, cutting it at the screen's edge and scrolling the rest. */
+@protocol GnomeThemePrimaryMenuPlacing
+- (void) _setWindowFrame: (NSRect)frame onScreen: (NSScreen *)screen slide: (BOOL)slide;
+- (CGFloat) _maximumScrollOffset;
+@end
+
+/* Stands in for the screen in libs-gui's placing when the menu goes
+   above its button: the same screen, its visible frame starting at the
+   button's top, so libs-gui cuts the menu there and scrolls the rest. */
+@interface GnomeThemeMenuRoomAbove : NSObject
+{
+  NSScreen *_screen;
+  NSRect _visible;
+}
+- (id) initWithScreen: (NSScreen *)screen visibleFrame: (NSRect)visible;
+- (NSRect) visibleFrame;
+@end
+
+@implementation GnomeThemeMenuRoomAbove
+- (id) initWithScreen: (NSScreen *)screen visibleFrame: (NSRect)visible
+{
+  if ((self = [super init]) != nil)
+    {
+      _screen = RETAIN (screen);
+      _visible = visible;
+    }
+  return self;
+}
+
+- (NSRect) visibleFrame
+{
+  return _visible;
+}
+
+- (id) forwardingTargetForSelector: (SEL)selector
+{
+  return _screen;
+}
+
+- (void) dealloc
+{
+  RELEASE (_screen);
+  [super dealloc];
+}
 @end
 
 void
 GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
 {
+  GnomeThemeTrackMenuUnder (menu, corner, rightAligned, NAN);
+}
+
+/* As GnomeThemeTrackMenu, for a menu opened from a button whose top is
+   at `buttonTop` (screen coordinates; NAN for none): with room for less
+   than three rows below and more above, the menu goes above the button,
+   as a GTK popover flips, instead of sliding over it and the pointer. */
+void
+GnomeThemeTrackMenuUnder(NSMenu *menu, NSPoint corner, BOOL rightAligned, CGFloat buttonTop)
+{
   NSMenuView *menuView = [menu menuRepresentation];
   NSWindow *menuWindow;
   NSEvent *press;
+  NSRect frame;
+  NSRect visible;
+  NSPoint origin;
 
   /* Shown as a context menu is, then moved to the corner. */
   [menu displayTransient];
   menuWindow = [menuView window];
-  [menuWindow setFrameOrigin: NSMakePoint (rightAligned ? corner.x - NSWidth ([menuWindow frame]) : corner.x,
-                                           corner.y - NSHeight ([menuWindow frame]))];
+  frame = [menuWindow frame];
+  origin = NSMakePoint (rightAligned ? corner.x - NSWidth (frame) : corner.x, corner.y - NSHeight (frame));
+  /* Below the corner, as a GTK menu: where libs-gui can (the csd series'
+     long menus), its whole height is placed there and the window cut at
+     the screen's edge, the rest scrolled into view by the keys and the
+     scroller; with room for less than three rows it slides up. Elsewhere
+     it's moved onto the screen, as libs-gui keeps a context menu. */
+  if ([menuView respondsToSelector: @selector(_setWindowFrame:onScreen:slide:)]
+    && [menuView respondsToSelector: @selector(_maximumScrollOffset)])
+    {
+      CGFloat hidden = [menuView convertSizeToBase:
+        NSMakeSize (0.0, [(id<GnomeThemePrimaryMenuPlacing>)menuView _maximumScrollOffset])].height;
+
+      NSScreen *screen = [menuWindow screen] != nil ? [menuWindow screen] : [NSScreen mainScreen];
+      NSRect room = [screen visibleFrame];
+      CGFloat border = NSHeight (frame) - NSHeight ([menuWindow contentRectForFrameRect: frame]);
+      CGFloat rows = ([menu numberOfItems] > 0) ? NSHeight ([menuView rectOfItemAtIndex: 0]) : 0.0;
+      CGFloat minimum;
+
+      frame.size.height += hidden;
+      minimum = MIN (NSHeight (frame), 3.0 * [menuView convertSizeToBase: NSMakeSize (0.0, rows)].height + border);
+      if (isnan (buttonTop) == NO && NSIsEmptyRect (room) == NO
+        && corner.y - NSMinY (room) < minimum && NSMaxY (room) - buttonTop > corner.y - NSMinY (room)
+        && NSMaxY (room) - buttonTop >= minimum)
+        {
+          /* Above: grown up from the button's top; cut at the screen's
+             top, the first rows shown, if it's taller than the room. */
+          GnomeThemeMenuRoomAbove *above = [[GnomeThemeMenuRoomAbove alloc]
+            initWithScreen: screen
+              visibleFrame: NSMakeRect (NSMinX (room), buttonTop, NSWidth (room), NSMaxY (room) - buttonTop)];
+
+          frame.origin = NSMakePoint (origin.x, MIN (buttonTop, NSMaxY (room) - NSHeight (frame)));
+          [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: (NSScreen *)above slide: NO];
+          RELEASE (above);
+        }
+      else
+        {
+          frame.origin = NSMakePoint (origin.x, corner.y - NSHeight (frame));
+          [(id<GnomeThemePrimaryMenuPlacing>)menuView _setWindowFrame: frame onScreen: [menuWindow screen] slide: NO];
+        }
+    }
+  else
+    {
+      visible = [([menuWindow screen] != nil ? [menuWindow screen] : [NSScreen mainScreen]) visibleFrame];
+      if (NSIsEmptyRect (visible) == NO)
+        {
+          if (origin.y < NSMinY (visible))
+            origin.y = NSMinY (visible);
+          if (origin.y + NSHeight (frame) > NSMaxY (visible))
+            origin.y = NSMaxY (visible) - NSHeight (frame);
+          if (origin.x + NSWidth (frame) > NSMaxX (visible))
+            origin.x = NSMaxX (visible) - NSWidth (frame);
+          if (origin.x < NSMinX (visible))
+            origin.x = NSMinX (visible);
+        }
+      [menuWindow setFrameOrigin: origin];
+    }
   /* Tracking starts from a fresh press: in libs-gui 0.32 (commit
      82717eefe) any mouse up ends menu tracking, so the release of the
      click that opened the menu would close it again. (Fixed on master by
@@ -245,6 +876,24 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
                              pressure: 1.0];
   [menuView mouseDown: press];
   [menu closeTransient];
+}
+
+static NSView *
+GnomeThemePrimaryMenuButtonIn (NSView *view);
+
+/* F10 opens the primary menu, as in GNOME's apps. YES when `window` has
+   a ☰ to open. */
+BOOL
+GnomeThemeOpenPrimaryMenuFromKeyboard (NSWindow *window)
+{
+  NSView *button = (window != nil) ? GnomeThemePrimaryMenuButtonIn ([[window contentView] superview]) : nil;
+
+  if (button == nil || [button isHiddenOrHasHiddenAncestor] || [button window] != window)
+    {
+      return NO;
+    }
+  [button performSelector: @selector(showPrimaryMenu)];
+  return YES;
 }
 
 /* The ☰ button: a flat header bar button, drawn on the toolbar's background
@@ -358,6 +1007,12 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
       [path fill];
     }
   GnomeThemeDrawApplicationMenuIcon (button, textColor);
+  if ([[self window] firstResponder] == self)
+    {
+      /* Drawn only while the window shows the keys (GSTheme's focus
+         frame checks it). */
+      [theme drawFocusFrame: button view: self];
+    }
 }
 
 - (BOOL) acceptsFirstMouse: (NSEvent *)event
@@ -365,18 +1020,75 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
   return YES;
 }
 
+/* As GTK's menu button: it takes the keys (Tab reaches it), shows the
+   ring when the keys are shown, and Space, Return or Down opens the menu.
+   Not from a click: GNUstep gives a clicked view the keys when it takes
+   them, which would end the editing of a field to open the menu. */
+- (BOOL) acceptsFirstResponder
+{
+  NSEventType type = [[NSApp currentEvent] type];
+
+  return type != NSLeftMouseDown && type != NSRightMouseDown && type != NSOtherMouseDown;
+}
+
+- (BOOL) becomeFirstResponder
+{
+  [self setNeedsDisplay: YES];
+  return YES;
+}
+
+- (BOOL) resignFirstResponder
+{
+  [self setNeedsDisplay: YES];
+  return YES;
+}
+
+- (void) keyDown: (NSEvent *)event
+{
+  NSString *keys = [event charactersIgnoringModifiers];
+  unichar key = ([keys length] > 0) ? [keys characterAtIndex: 0] : 0;
+
+  if (key == ' ' || key == '\r' || key == '\n' || key == 0x03 || key == NSDownArrowFunctionKey)
+    {
+      [self showPrimaryMenu];
+      return;
+    }
+  [super keyDown: event];
+}
+
+- (void) performClick: (id)sender
+{
+  [self showPrimaryMenu];
+}
+
 /* Shows the primary menu under the button, right edges aligned, as
    GNOME's primary menu popover sits. */
 - (void) showPrimaryMenu
 {
-  NSMenu *primary = GnomeThemeCopyPrimaryMenu ();
+  NSMenu *primary;
   NSRect button = [self convertRect: [self buttonRect] toView: nil];
+  GnomeThemePrimaryMenuStateSync *outer = GnomeThemePrimaryStateSync;
+  GnomeThemePrimaryMenuStateSync *sync = [GnomeThemePrimaryMenuStateSync new];
 
-  if ([primary numberOfItems] > 0)
+  GnomeThemePrimaryStateSync = sync;
+  NS_DURING
     {
-      GnomeThemeTrackMenu (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
-                           YES);
+      primary = GnomeThemeCopyPrimaryMenu ();
+      if ([primary numberOfItems] > 0)
+        {
+          GnomeThemeTrackMenuUnder (primary, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMinY (button))],
+                                    YES, [[self window] convertBaseToScreen: NSMakePoint (NSMaxX (button), NSMaxY (button))].y);
+        }
     }
+  NS_HANDLER
+    GnomeThemePrimaryStateSync = outer;
+    RELEASE (sync);
+    [localException raise];
+  NS_ENDHANDLER
+  GnomeThemePrimaryStateSync = outer;
+  /* An item Return chose holds the links until it has run (see
+     -runChosen:); otherwise they end here. */
+  RELEASE (sync);
 }
 
 /* As a GTK menu button: pressed while the pointer is on it, and the menu
@@ -418,6 +1130,29 @@ GnomeThemeTrackMenu(NSMenu *menu, NSPoint corner, BOOL rightAligned)
 }
 
 @end
+
+static NSView *
+GnomeThemePrimaryMenuButtonIn (NSView *view)
+{
+  NSEnumerator *e;
+  NSView *subview;
+
+  if ([view isKindOfClass: [GnomeThemePrimaryMenuButton class]])
+    {
+      return view;
+    }
+  e = [[view subviews] objectEnumerator];
+  while ((subview = [e nextObject]) != nil)
+    {
+      NSView *found = GnomeThemePrimaryMenuButtonIn (subview);
+
+      if (found != nil)
+        {
+          return found;
+        }
+    }
+  return nil;
+}
 
 NSView *
 GnomeThemeNewHeaderBarMenuButton(void)
@@ -827,6 +1562,19 @@ GnomeThemeReleaseIsInTransientSubmenu(NSEvent *event)
             }
           break;
         }
+      /* After a navigation key, a pointer that hasn't moved doesn't take
+         the highlight back: the tracking loop re-highlights the row under
+         the pointer on each periodic event, so those are held back until
+         it moves. */
+      if (GnomeThemeKeyNavActive && type == NSPeriodic && GnomeThemeTrackingRootView != nil)
+        {
+          if (NSEqualPoints ([NSEvent mouseLocation], GnomeThemeKeyNavPointer))
+            {
+              event = originalIMP (self, _cmd, mask, expiration, mode, flag);
+              continue;
+            }
+          GnomeThemeKeyNavActive = NO;
+        }
       if (GnomeThemeDropNextRelease && [event windowNumber] != 0
         && (type == NSLeftMouseUp || type == NSRightMouseUp || type == NSOtherMouseUp))
         {
@@ -946,6 +1694,65 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
     }
 }
 
+/* A menu bar's menu opens under its title. libs-gui slides it to fit the
+   screen (the csd series' long menus), so a long one covered the screen,
+   the bar and its title with it. As GTK's, it's placed whole under the
+   title and cut at the screen's edge, the rest scrolled into view (it
+   still slides with room for less than three rows). */
+- (void) _overrideNSMenuViewMethod_attachSubmenuForItemAtIndex: (NSInteger)index
+{
+  typedef void (*AttachIMP)(id, SEL, NSInteger);
+  AttachIMP originalIMP = (AttachIMP)GnomeThemeOriginalMethod (_cmd, self, [NSMenuView class]);
+  NSMenuView *bar = (NSMenuView *)self;
+  NSMenu *submenu;
+  NSMenuView *view;
+  NSWindow *window;
+
+  if (originalIMP != NULL)
+    originalIMP (self, _cmd, index);
+  if ([bar isHorizontal] == NO || index < 0 || index >= [[bar menu] numberOfItems])
+    return;
+  submenu = [(NSMenuItem *)[[bar menu] itemAtIndex: index] submenu];
+  view = [submenu menuRepresentation];
+  window = [view window];
+  if (window == nil || [window isVisible] == NO || [bar window] == nil
+    || [view respondsToSelector: @selector(_setWindowFrame:onScreen:slide:)] == NO
+    || [view respondsToSelector: @selector(_maximumScrollOffset)] == NO)
+    return;
+  {
+    NSRect title = [bar convertRect: [bar rectOfItemAtIndex: index] toView: nil];
+    /* The title's bottom (window coordinates aren't flipped). */
+    CGFloat top = [[bar window] convertBaseToScreen: NSMakePoint (NSMinX (title), NSMinY (title))].y;
+    CGFloat hidden = [view convertSizeToBase:
+      NSMakeSize (0.0, [(id<GnomeThemePrimaryMenuPlacing>)view _maximumScrollOffset])].height;
+    NSRect frame = [window frame];
+
+    if (hidden <= 0.0 && NSMaxY (frame) <= top + 0.5)
+      return;   /* it fits under the title */
+    frame.size.height += hidden;
+    frame.origin.y = top - NSHeight (frame);
+    [(id<GnomeThemePrimaryMenuPlacing>)view _setWindowFrame: frame onScreen: [window screen] slide: NO];
+  }
+}
+
+/* A point outside what a vertical menu shows is on none of its rows. A
+   menu cut and scrolled (the csd series' long menus) still has rows past
+   its window's edge, and libs-gui found them for a pointer just outside:
+   with ☰'s menu above the button the pointer, on ☰ under the menu, picked
+   a hidden row, which the keys then started from. */
+- (NSInteger) _overrideNSMenuViewMethod_indexOfItemAtPoint: (NSPoint)point
+{
+  typedef NSInteger (*IndexIMP)(id, SEL, NSPoint);
+  IndexIMP originalIMP = (IndexIMP)GnomeThemeOriginalMethod (_cmd, self, [NSMenuView class]);
+  NSMenuView *menuView = (NSMenuView *)self;
+
+  if ([menuView isHorizontal] == NO && NSMouseInRect (point, [menuView visibleRect], [menuView isFlipped]) == NO)
+    {
+      return -1;
+    }
+  return (originalIMP != NULL) ? originalIMP (self, _cmd, point) : -1;
+}
+
 /* The menu bar's, transient (context, ☰) and pop-up buttons' menus in
    in-window style: Escape closes them (GNUstep has no key for it), and in
    0.32 the release that ends nothing is dropped (see
@@ -984,6 +1791,9 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
       GnomeThemeTrackingRootView = menuView;
       GnomeThemeMenuDismissed = NO;
       GnomeThemeTrackingSession++;
+      GnomeThemeKeyNavActive = NO;
+      GnomeThemeKeyOpenedMenu = nil;
+      DESTROY (GnomeThemeKeyChosenItem);
     }
   if (GnomeThemeMenuTrackingEndsOnFirstRelease ())
     {
@@ -1014,6 +1824,30 @@ GnomeThemeMenuIsOwnedByPopUp(NSMenu *menu)
   GnomeThemeTrackingMenuView = outerView;
   GnomeThemeTrackingFirstIndex = outerIndex;
   GnomeThemeTrackingIgnoresRelease = outerIgnores;
+  if (outerRoot == nil)
+    {
+      GnomeThemeKeyNavActive = NO;
+      GnomeThemeKeyOpenedMenu = nil;
+      if (GnomeThemeKeyChosenItem != nil)
+        {
+          /* Run once the menu has closed (☰ and context menus close
+             after tracking returns), in the mode the window runs in. */
+          /* Not autoreleased: only the run loop holds it, so a cancelled
+             run lets the links go at once. */
+          GnomeThemeChosenRun *run = [GnomeThemeChosenRun new];
+
+          run->item = RETAIN (GnomeThemeKeyChosenItem);
+          run->sync = RETAIN (GnomeThemePrimaryStateSync);
+          [[NSRunLoop currentRunLoop] performSelector: @selector(runChosen:)
+                                               target: [GnomeThemeMenuEscape class]
+                                             argument: run
+                                                order: 0
+                                                modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
+                                                                NSModalPanelRunLoopMode, nil]];
+          RELEASE (run);
+          DESTROY (GnomeThemeKeyChosenItem);
+        }
+    }
   return result;
 }
 
