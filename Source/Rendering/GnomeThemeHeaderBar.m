@@ -38,6 +38,8 @@
 #import <GNUstepGUI/GSToolbarView.h>
 #import <GNUstepGUI/GSTheme.h>
 #import <GNUstepGUI/GSWindowDecorationView.h>
+#include <limits.h>
+#include <math.h>
 
 /* The bar, and the 1px border round the window (GTK's border for windows
    without a compositor shadow). As in GTK, the border is drawn over the
@@ -2676,6 +2678,175 @@ GnomeThemeWindowSetSubtitle(id self, SEL _cmd, NSString *subtitle)
     {
       class_addMethod (windowClass, @selector(subtitle), (IMP)GnomeThemeWindowSubtitle, "@@:");
       class_addMethod (windowClass, @selector(setSubtitle:), (IMP)GnomeThemeWindowSetSubtitle, "v@:@");
+    }
+}
+@end
+
+/* A window's saved frame (-saveFrameUsingName:, a frame autosave name)
+   leaves out a shown toolbar's height, and -setFrameFromString: adds it
+   back if the toolbar is shown then. That round-trips while the toolbar
+   has a row of its own: -setToolbar: grows the window by it. A toolbar
+   held in the header bar takes no row, and nothing grows the window, so
+   every save lost its height (46 px) and an app that names its autosave
+   frame before its toolbar shrank by it at each launch (gnustep-cssbox's
+   report: Trellis's All projects window; AIManager's All agents). For a
+   toolbar in the bar both sides now count it as part of the window,
+   which it is.
+
+   The string is read as libs-gui reads it (NSScanner, -scanInt:), and
+   only the y and height fields are rewritten in place: separators, the
+   screen fields and anything after them stay as they were. A string
+   libs-gui couldn't read, or a value that would not fit in an int, is
+   passed on untouched. */
+static CGFloat
+GnomeThemeToolbarHeightInBar(NSWindow *window)
+{
+  NSToolbar *toolbar = [window toolbar];
+  NSView *frameView = [[window contentView] superview];
+
+  if (toolbar == nil || [toolbar isVisible] == NO
+    || [frameView respondsToSelector: @selector(holdsToolbarInBar)] == NO
+    || [(id)frameView holdsToolbarInBar] == NO)
+    {
+      return 0.0;
+    }
+  return NSHeight ([[toolbar _toolbarView] frame]);
+}
+
+/* The menu bar height libs-gui takes off a saved frame, as it does. */
+static CGFloat
+GnomeThemeSavedFrameMenuHeight(NSWindow *window)
+{
+  NSView *frameView = [[window contentView] superview];
+
+  if ([frameView respondsToSelector: @selector(hasMenu)] && [(GSWindowDecorationView *)frameView hasMenu])
+    {
+      return [[GSTheme theme] menuHeightForWindow: window];
+    }
+  return 0.0;
+}
+
+/* The ranges of the first four integers in a frame string, scanned as
+   -setFrameFromString: scans them, and their values. NO if any is
+   missing or out of int range. */
+static BOOL
+GnomeThemeScanFrameFields(NSString *string, NSRange ranges[4], long long values[4])
+{
+  NSScanner *scanner;
+  NSCharacterSet *skip;
+  NSUInteger i;
+
+  if ([string isKindOfClass: [NSString class]] == NO)
+    {
+      return NO;
+    }
+  scanner = [NSScanner scannerWithString: string];
+  skip = [scanner charactersToBeSkipped];
+  for (i = 0; i < 4; i++)
+    {
+      NSUInteger start;
+      long long value;
+
+      /* Skip what -scanInt: would skip, to find where the number starts. */
+      if (skip != nil)
+        {
+          [scanner scanCharactersFromSet: skip intoString: NULL];
+        }
+      start = [scanner scanLocation];
+      if ([scanner scanLongLong: &value] == NO || value < INT_MIN || value > INT_MAX)
+        {
+          return NO;
+        }
+      ranges[i] = NSMakeRange (start, [scanner scanLocation] - start);
+      values[i] = value;
+    }
+  return YES;
+}
+
+/* The string with its y and height fields replaced; nil if it can't be
+   read or the new values don't fit in an int. */
+static NSString *
+GnomeThemeFrameStringWithYHeight(NSString *string, long long y, long long height)
+{
+  NSRange ranges[4];
+  long long values[4];
+  NSMutableString *result;
+
+  if (GnomeThemeScanFrameFields (string, ranges, values) == NO
+    || y < INT_MIN || y > INT_MAX || height < INT_MIN || height > INT_MAX)
+    {
+      return nil;
+    }
+  result = [[string mutableCopy] autorelease];
+  /* The later field first, so the earlier range stays valid. */
+  [result replaceCharactersInRange: ranges[3] withString: [NSString stringWithFormat: @"%d", (int)height]];
+  [result replaceCharactersInRange: ranges[1] withString: [NSString stringWithFormat: @"%d", (int)y]];
+  return result;
+}
+
+@implementation GnomeTheme (HeaderBarAutosave)
+/* Saved: the frame less only the menu bar. The height is truncated once,
+   as libs-gui truncates (the toolbar's height counted before truncating,
+   not added to a truncated value, so a fractional toolbar loses no
+   point), and y is the top edge, rounded to a whole point, less that
+   height: a restore keeps the top edge at y + height exactly, so the top
+   comes back where it was saved however many times the window is saved
+   and restored, even when a fractional toolbar leaves y and the height
+   fractional. With whole-point frames this is libs-gui's y + menu. */
+- (NSString *) _overrideNSWindowMethod_stringWithSavedFrame
+{
+  typedef NSString *(*SavedFrameIMP)(id, SEL);
+  SavedFrameIMP originalIMP = (SavedFrameIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
+  NSString *string = originalIMP != NULL ? originalIMP (self, _cmd) : nil;
+  NSWindow *window = (NSWindow *)self;
+
+  if (string != nil && GnomeThemeToolbarHeightInBar (window) > 0.0)
+    {
+      NSRect frame = [window frame];
+      CGFloat menu = GnomeThemeSavedFrameMenuHeight (window);
+      long long height = (long long)(NSHeight (frame) - menu);
+      long long top = llround (NSMaxY (frame));
+      NSString *adjusted = GnomeThemeFrameStringWithYHeight (string, top - height, height);
+
+      if (adjusted != nil)
+        {
+          string = adjusted;
+        }
+    }
+  return string;
+}
+
+/* Restored: libs-gui adds the shown toolbar's height back, so it comes
+   off first. A whole number of points has to come off; the toolbar's
+   height rounded down, so what libs-gui adds back leaves the window at
+   least as tall as saved and the next save (truncating) reads the same
+   height, with no loss from one launch to the next. */
+- (void) _overrideNSWindowMethod_setFrameFromString: (NSString *)string
+{
+  typedef void (*SetFrameFromStringIMP)(id, SEL, NSString *);
+  SetFrameFromStringIMP originalIMP
+    = (SetFrameFromStringIMP)GnomeThemeOriginalMethod (_cmd, self, [NSWindow class]);
+  CGFloat inBar = GnomeThemeToolbarHeightInBar ((NSWindow *)self);
+
+  if (inBar > 0.0)
+    {
+      NSRange ranges[4];
+      long long values[4];
+
+      if (GnomeThemeScanFrameFields (string, ranges, values))
+        {
+          long long off = (long long)floor (inBar);
+          NSString *adjusted = GnomeThemeFrameStringWithYHeight (string, values[1] + off, values[3] - off);
+
+          if (adjusted != nil)
+            {
+              string = adjusted;
+            }
+        }
+    }
+  if (originalIMP != NULL)
+    {
+      originalIMP (self, _cmd, string);
     }
 }
 @end
