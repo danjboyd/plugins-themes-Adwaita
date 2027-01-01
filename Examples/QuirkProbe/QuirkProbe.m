@@ -1208,6 +1208,7 @@ static int QuirkProbeFrameMarkRaises;
 + (NSString *) windowTypeForWindow: (NSWindow *)window;
 + (NSString *) windowManagerCloseStateForWindow: (NSWindow *)window;
 - (BOOL) holdsToolbarInBar;
+- (BOOL) hasMenu;
 - (void) titleLimitsWithToolbar: (CGFloat *)minX : (CGFloat *)maxX;
 - (NSString *) view: (NSView *)view stringForToolTip: (NSToolTipTag)tag point: (NSPoint)point
            userData: (void *)data;
@@ -4949,6 +4950,16 @@ QuirkProbeHeaderTitleInk(NSWindow *window)
     }
 }
 
+/* Whether the window's toolbar is there, shown and held in the bar. */
+static BOOL
+QuirkProbeToolbarInBar(NSWindow *window)
+{
+  NSView *frameView = [[window contentView] superview];
+
+  return [window toolbar] != nil && [[window toolbar] isVisible]
+    && [frameView respondsToSelector: @selector(holdsToolbarInBar)] && [(id)frameView holdsToolbarInBar];
+}
+
 /* Field n (0-3) of a window frame string, scanned as libs-gui's
    -setFrameFromString: scans it; *ok is NO if it or an earlier one is
    missing. */
@@ -5051,6 +5062,473 @@ QuirkProbeFrameStringField(NSString *string, NSUInteger n, BOOL *ok)
   else
     {
       [self fail: @"header-bar-toolbar-autosave" detail: detail];
+    }
+}
+
+/* One autosave run for header-bar-autosave-cycles: a window at origin,
+   saved with the given toolbar, then restored and saved again five times,
+   each restore before its toolbar goes up (before = YES) or after. forced
+   > 0 sets the toolbar view's height (a fractional one) before each save
+   and each restore that has the toolbar up; *covered is NO if the height
+   measured then isn't forced (the layout put it back). withMenu gives the
+   windows an in-window menu; *covered is NO if none appears. Pass: each
+   restore succeeds, the content height and top edge stay within a point
+   of the first window's and don't move at all after the first restore,
+   and every saved string has the same y + height. */
+- (NSString *) autosaveCyclesWithIdentifier: (NSString *)identifier
+                                     hidden: (BOOL)hidden
+                                     before: (BOOL)before
+                                     forced: (CGFloat)forced
+                                     origin: (NSPoint)origin
+                                   withMenu: (BOOL)withMenu
+                                         ok: (BOOL *)ok
+                                    covered: (BOOL *)covered
+{
+  NSString *name = @"QuirkProbeAutosaveCycles";
+  NSString *key = [@"NSWindow Frame " stringByAppendingString: name];
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  QuirkProbeDragToolbarDelegate *delegate = AUTORELEASE ([QuirkProbeDragToolbarDelegate new]);
+  NSMutableString *log = [NSMutableString string];
+  NSWindow *window;
+  NSToolbar *toolbar;
+  NSString *saved;
+  CGFloat content0, top0, firstContent = 0.0, firstTop = 0.0, savedTop0;
+  BOOL readY, readH;
+  NSUInteger i;
+
+  *ok = YES;
+  *covered = YES;
+  [defaults removeObjectForKey: key];
+  window = [self resizableWindowWithFrame: NSMakeRect (origin.x, origin.y, 500, 400) title: @"Probe Autosave Cycles"];
+  if (withMenu)
+    {
+      NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Probe"]);
+      [menu addItemWithTitle: @"Item" action: NULL keyEquivalent: @""];
+      [window setMenu: menu];
+    }
+  if (identifier != nil)
+    {
+      toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: identifier]);
+      [toolbar setDelegate: delegate];
+      [window setToolbar: toolbar];
+      if (hidden)
+        {
+          [toolbar setVisible: NO];
+        }
+    }
+  [window orderFront: nil];
+  [window display];
+  /* The origin asked for (a negative one included) has to be the one the
+     window got, and a run with a shown toolbar needs it in the bar. */
+  if (NSEqualPoints ([window frame].origin, origin) == NO)
+    {
+      *covered = NO;
+    }
+  if (identifier != nil && hidden == NO && QuirkProbeToolbarInBar (window) == NO)
+    {
+      *covered = NO;
+    }
+  if (withMenu && ([[[window contentView] superview] respondsToSelector: @selector(hasMenu)] == NO
+    || [(id)[[window contentView] superview] hasMenu] == NO))
+    {
+      *covered = NO;
+    }
+  if (forced > 0.0 && [window toolbar] != nil)
+    {
+      NSView *view = [[window toolbar] _toolbarView];
+      [view setFrameSize: NSMakeSize (NSWidth ([view frame]), forced)];
+      if (NSHeight ([view frame]) != forced)
+        {
+          *covered = NO;
+        }
+    }
+  content0 = NSHeight ([[window contentView] frame]);
+  top0 = NSMaxY ([window frame]);
+  [window saveFrameUsingName: name];
+  saved = [defaults stringForKey: key];
+  savedTop0 = QuirkProbeFrameStringField (saved, 1, &readY) + QuirkProbeFrameStringField (saved, 3, &readH);
+  if (readY == NO || readH == NO)
+    {
+      *ok = NO;
+    }
+  [log appendFormat: @"toolbar %g; saved \"%@\"; content %g top %g;",
+    [[window toolbar] isVisible] ? NSHeight ([[[window toolbar] _toolbarView] frame]) : 0.0, saved, content0, top0];
+  [window orderOut: nil];
+
+  for (i = 0; i < 5; i++)
+    {
+      BOOL restored;
+      CGFloat content, top, savedTop;
+
+      window = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Autosave Cycles"];
+      if (withMenu)
+        {
+          NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Probe"]);
+          [menu addItemWithTitle: @"Item" action: NULL keyEquivalent: @""];
+          [window setMenu: menu];
+        }
+      toolbar = nil;
+      if (identifier != nil)
+        {
+          toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: identifier]);
+          [toolbar setDelegate: delegate];
+        }
+      restored = NO;
+      if (before)
+        {
+          restored = [window setFrameUsingName: name];
+        }
+      if (toolbar != nil)
+        {
+          [window setToolbar: toolbar];
+          if (hidden)
+            {
+              [toolbar setVisible: NO];
+            }
+        }
+      [window orderFront: nil];
+      [window display];
+      if (forced > 0.0 && toolbar != nil)
+        {
+          NSView *view = [toolbar _toolbarView];
+          [view setFrameSize: NSMakeSize (NSWidth ([view frame]), forced)];
+        }
+      if (before == NO)
+        {
+          if (forced > 0.0 && toolbar != nil && NSHeight ([[toolbar _toolbarView] frame]) != forced)
+            {
+              *covered = NO;
+            }
+          restored = [window setFrameUsingName: name];
+          [window display];
+        }
+      if (identifier != nil && hidden == NO && QuirkProbeToolbarInBar (window) == NO)
+        {
+          *covered = NO;
+        }
+      content = NSHeight ([[window contentView] frame]);
+      top = NSMaxY ([window frame]);
+      if (i == 0)
+        {
+          firstContent = content;
+          firstTop = top;
+        }
+      if (forced > 0.0 && toolbar != nil && NSHeight ([[toolbar _toolbarView] frame]) != forced)
+        {
+          *covered = NO;
+        }
+      [window saveFrameUsingName: name];
+      saved = [defaults stringForKey: key];
+      savedTop = QuirkProbeFrameStringField (saved, 1, &readY) + QuirkProbeFrameStringField (saved, 3, &readH);
+      [log appendFormat: @" %lu: content %g top %g%@, saved \"%@\";", (unsigned long)(i + 1), content, top,
+        restored ? @"" : @" (not restored)", saved];
+      /* Within a point of the original, no drift at all after the first,
+         and the saved top (y + height) never moves. */
+      if (restored == NO || readY == NO || readH == NO
+        || fabs (content - content0) >= 1.0 || fabs (top - top0) >= 1.0
+        || (i > 0 && (content != firstContent || top != firstTop))
+        || savedTop != savedTop0)
+        {
+          *ok = NO;
+        }
+      [window orderOut: nil];
+    }
+  [defaults removeObjectForKey: key];
+  return log;
+}
+
+/* A toolbar in the bar is part of the saved frame, over repeated saves
+   and restores as over one: the content height and the top edge stay
+   within a point of the first window's and don't move after the first
+   restore, and the saved y + height stays the same, with the toolbar
+   restored before or after its frame, with a fractional toolbar height,
+   at a negative origin, with an in-window menu, with no toolbar, and with
+   a hidden one. Any failed run fails it; a run whose fractional height,
+   in-bar toolbar, origin or menu didn't hold makes it incomplete (a
+   skip), never a pass. */
+- (void) checkHeaderBarAutosaveCycles
+{
+  NSMutableString *detail = [NSMutableString string];
+  BOOL ok, covered, all = YES;
+  NSUInteger i, uncovered = 0;
+  struct { NSString *label; NSString *identifier; BOOL hidden; BOOL before; CGFloat forced; NSPoint origin; BOOL menu; } runs[] = {
+    { @"in bar, restored first", @"TRHeader.QuirkProbeCycles", NO, YES, 0.0, {200, 150}, NO },
+    { @"in bar, restored after", @"TRHeader.QuirkProbeCycles", NO, NO, 0.0, {200, 150}, NO },
+    { @"in bar 46.5, restored first", @"TRHeader.QuirkProbeCycles", NO, YES, 46.5, {200, 150}, NO },
+    { @"in bar 46.5, restored after", @"TRHeader.QuirkProbeCycles", NO, NO, 46.5, {200, 150}, NO },
+    { @"in bar 46.5, negative origin, restored first", @"TRHeader.QuirkProbeCycles", NO, YES, 46.5, {-120, -60}, NO },
+    { @"in bar 46.5, negative origin, restored after", @"TRHeader.QuirkProbeCycles", NO, NO, 46.5, {-120, -60}, NO },
+    { @"in bar 46.5, menu, restored first", @"TRHeader.QuirkProbeCycles", NO, YES, 46.5, {200, 150}, YES },
+    { @"in bar 46.5, menu, restored after", @"TRHeader.QuirkProbeCycles", NO, NO, 46.5, {200, 150}, YES },
+    { @"no toolbar", nil, NO, YES, 0.0, {200, 150}, NO },
+    { @"hidden toolbar", @"TRHeader.QuirkProbeCycles", YES, YES, 0.0, {200, 150}, NO },
+  };
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-autosave-cycles" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  for (i = 0; i < sizeof (runs) / sizeof (runs[0]); i++)
+    {
+      NSString *log = [self autosaveCyclesWithIdentifier: runs[i].identifier hidden: runs[i].hidden
+                                                  before: runs[i].before forced: runs[i].forced
+                                                  origin: runs[i].origin withMenu: runs[i].menu
+                                                      ok: &ok covered: &covered];
+
+      [detail appendFormat: @"[%@%@%@] %@ ", runs[i].label, ok ? @"" : @" FAILED",
+        covered ? @"" : @" NOT COVERED", log];
+      all = all && ok;
+      if (covered == NO)
+        {
+          uncovered++;
+        }
+    }
+  [detail appendFormat: @"not covered: %lu", (unsigned long)uncovered];
+  /* Any failed run fails the check; otherwise a run that didn't get its
+     conditions (fractional height, toolbar in the bar, origin, menu)
+     makes it incomplete, not passed. */
+  if (all == NO)
+    {
+      [self fail: @"header-bar-autosave-cycles" detail: detail];
+    }
+  else if (uncovered > 0)
+    {
+      [self skip: @"header-bar-autosave-cycles" detail: [@"incomplete: " stringByAppendingString: detail]];
+    }
+  else
+    {
+      [self pass: @"header-bar-autosave-cycles" detail: detail];
+    }
+}
+
+/* A frame saved with the toolbar in the bar and restored with it in a
+   row of its own (the setting turned off between launches), and the
+   other way: the content keeps its height and the window its top edge;
+   the window grows or shrinks by the toolbar row it actually gains or
+   loses, once. */
+- (void) checkHeaderBarAutosaveModeChange
+{
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  NSString *settingKey = @"GnomeThemeHeaderBarToolbar";
+  NSString *name = @"QuirkProbeAutosaveMode";
+  NSString *key = [@"NSWindow Frame " stringByAppendingString: name];
+  id savedSetting = [[defaults persistentDomainForName: [[NSProcessInfo processInfo] processName]] objectForKey: settingKey];
+  QuirkProbeDragToolbarDelegate *delegate = AUTORELEASE ([QuirkProbeDragToolbarDelegate new]);
+  NSMutableString *detail = [NSMutableString string];
+  BOOL all = YES;
+  int direction;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-autosave-mode-change" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  if ([[defaults volatileDomainForName: NSArgumentDomain] objectForKey: settingKey] != nil)
+    {
+      [self skip: @"header-bar-autosave-mode-change" detail: @"GnomeThemeHeaderBarToolbar given as an argument"];
+      return;
+    }
+  /* direction 0: saved in the bar, restored in a row; 1: the other way. */
+  for (direction = 0; direction < 2; direction++)
+    {
+      NSWindow *window;
+      NSToolbar *toolbar;
+      NSView *frameView;
+      CGFloat content0, top0, height0, content, top, height, row;
+      BOOL inBarSaved, inBarRestored, restored;
+
+      [defaults removeObjectForKey: key];
+      [defaults setBool: (direction == 0) forKey: settingKey];
+      window = [self resizableWindowWithFrame: NSMakeRect (200, 150, 500, 400) title: @"Probe Autosave Mode"];
+      toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeAutosaveMode"]);
+      [toolbar setDelegate: delegate];
+      [window setToolbar: toolbar];
+      [window orderFront: nil];
+      [window display];
+      frameView = [[window contentView] superview];
+      inBarSaved = [frameView respondsToSelector: @selector(holdsToolbarInBar)] && [(id)frameView holdsToolbarInBar];
+      row = NSHeight ([[toolbar _toolbarView] frame]);
+      content0 = NSHeight ([[window contentView] frame]);
+      top0 = NSMaxY ([window frame]);
+      height0 = NSHeight ([window frame]);
+      [window saveFrameUsingName: name];
+      [window orderOut: nil];
+
+      [defaults setBool: (direction == 1) forKey: settingKey];
+      window = [self resizableWindowWithFrame: NSMakeRect (100, 100, 300, 200) title: @"Probe Autosave Mode"];
+      toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"QuirkProbeAutosaveMode"]);
+      [toolbar setDelegate: delegate];
+      restored = [window setFrameUsingName: name];
+      [window setToolbar: toolbar];
+      [window orderFront: nil];
+      [window display];
+      frameView = [[window contentView] superview];
+      inBarRestored = [frameView respondsToSelector: @selector(holdsToolbarInBar)] && [(id)frameView holdsToolbarInBar];
+      content = NSHeight ([[window contentView] frame]);
+      top = NSMaxY ([window frame]);
+      height = NSHeight ([window frame]);
+      [window orderOut: nil];
+
+      [detail appendFormat: @"[%@: bar %@ -> %@; toolbar %g; content %g -> %g; top %g -> %g; height %g -> %g%@] ",
+        direction == 0 ? @"bar to row" : @"row to bar", inBarSaved ? @"yes" : @"no", inBarRestored ? @"yes" : @"no",
+        row, content0, content, top0, top, height0, height, restored ? @"" : @" (not restored)"];
+      if (restored == NO || inBarSaved != (direction == 0) || inBarRestored != (direction == 1)
+        || fabs (content - content0) >= 1.0 || fabs (top - top0) >= 1.0
+        || fabs ((height - height0) - (direction == 0 ? row : -row)) >= 1.0)
+        {
+          all = NO;
+        }
+    }
+  [defaults removeObjectForKey: key];
+  if (savedSetting != nil)
+    {
+      [defaults setObject: savedSetting forKey: settingKey];
+    }
+  else
+    {
+      [defaults removeObjectForKey: settingKey];
+    }
+  if (all)
+    {
+      [self pass: @"header-bar-autosave-mode-change" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-autosave-mode-change" detail: detail];
+    }
+}
+
+/* Frame strings as an app or a user might have them: -setFrameFromString:
+   on a window with its toolbar in the bar gives the frame a window without
+   a toolbar gets from the same string (less than a point apart: the
+   toolbar's fraction), tabs, repeated spaces and negative origins
+   included; a string libs-gui can't read leaves both windows where they
+   were; an out-of-range height raises nothing. With an in-window menu
+   (if this interface style has one) the same holds. */
+- (void) checkHeaderBarAutosaveStrings
+{
+  QuirkProbeDragToolbarDelegate *delegate = AUTORELEASE ([QuirkProbeDragToolbarDelegate new]);
+  NSString *strings[] = {
+    @"120 180 480 360 0 0 1600 1200 ",
+    @"  120\t180   480\t\t360  0 0 1600 1200",
+    @"-300 -200 480 360 -100 0 1600 1200 ",
+    @"120 180 480",
+    @"abc 180 480 360 0 0 1600 1200",
+    @"120 abc 480 360 0 0 1600 1200",
+    @"120 180 480 xyz 0 0 1600 1200",
+    @"120 180 480 99999999999 0 0 1600 1200",
+    @"120 99999999999 480 360 0 0 1600 1200",
+  };
+  NSMutableString *detail = [NSMutableString string];
+  NSWindow *inBar, *plain;
+  NSToolbar *toolbar;
+  NSRect start = NSMakeRect (200, 150, 500, 400);
+  BOOL all = YES;
+  NSUInteger i;
+
+  if (QuirkProbeDrawsDecorations () == NO)
+    {
+      [self skip: @"header-bar-autosave-strings" detail: @"needs -GSX11HandlesWindowDecorations NO"];
+      return;
+    }
+  inBar = [self resizableWindowWithFrame: start title: @"Probe Autosave Strings"];
+  toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeStrings"]);
+  [toolbar setDelegate: delegate];
+  [inBar setToolbar: toolbar];
+  [inBar orderFront: nil];
+  [inBar display];
+  plain = [self resizableWindowWithFrame: start title: @"Probe Autosave Strings 2"];
+  [plain orderFront: nil];
+  [plain display];
+
+  for (i = 0; i < sizeof (strings) / sizeof (strings[0]); i++)
+    {
+      NSRect a, b, aStart, bStart;
+      NSString *raised = nil;
+      BOOL readable = (i < 3), huge = (i >= 7);
+
+      [inBar setFrame: start display: NO];
+      [plain setFrame: start display: NO];
+      aStart = [inBar frame];
+      bStart = [plain frame];
+      NS_DURING
+        {
+          [inBar setFrameFromString: strings[i]];
+          [plain setFrameFromString: strings[i]];
+        }
+      NS_HANDLER
+        {
+          raised = [localException name];
+        }
+      NS_ENDHANDLER
+      a = [inBar frame];
+      b = [plain frame];
+      [detail appendFormat: @"[\"%@\": in bar %@, plain %@%@] ", strings[i], NSStringFromRect (a), NSStringFromRect (b),
+        raised != nil ? [@" raised " stringByAppendingString: raised] : @""];
+      if (raised != nil)
+        {
+          all = NO;
+        }
+      else if (readable)
+        {
+          if (fabs (NSMaxY (a) - NSMaxY (b)) >= 1.0 || fabs (NSHeight (a) - NSHeight (b)) >= 1.0
+            || NSMinX (a) != NSMinX (b) || NSWidth (a) != NSWidth (b))
+            {
+              all = NO;
+            }
+        }
+      else if (huge == NO)
+        {
+          if (NSEqualRects (a, aStart) == NO || NSEqualRects (b, bStart) == NO)
+            {
+              all = NO;
+            }
+        }
+    }
+  [inBar orderOut: nil];
+  [plain orderOut: nil];
+
+  {
+    NSWindow *withMenu = [self resizableWindowWithFrame: start title: @"Probe Autosave Menu"];
+    NSMenu *menu = AUTORELEASE ([[NSMenu alloc] initWithTitle: @"Probe"]);
+    NSView *frameView;
+
+    [menu addItemWithTitle: @"Item" action: NULL keyEquivalent: @""];
+    [withMenu setMenu: menu];
+    toolbar = AUTORELEASE ([[NSToolbar alloc] initWithIdentifier: @"TRHeader.QuirkProbeStringsMenu"]);
+    [toolbar setDelegate: delegate];
+    [withMenu setToolbar: toolbar];
+    [withMenu orderFront: nil];
+    [withMenu display];
+    frameView = [[withMenu contentView] superview];
+    if ([frameView respondsToSelector: @selector(hasMenu)] && [(id)frameView hasMenu])
+      {
+        NSString *saved = [withMenu stringWithSavedFrame];
+        NSRect before = [withMenu frame], after;
+
+        [withMenu setFrameFromString: saved];
+        after = [withMenu frame];
+        [detail appendFormat: @"[menu: saved \"%@\", %@ -> %@] ", saved, NSStringFromRect (before), NSStringFromRect (after)];
+        if (fabs (NSHeight (after) - NSHeight (before)) >= 1.0 || fabs (NSMaxY (after) - NSMaxY (before)) >= 1.0)
+          {
+            all = NO;
+          }
+      }
+    else
+      {
+        [detail appendString: @"[menu: no in-window menu in this interface style, not checked] "];
+      }
+    [withMenu orderOut: nil];
+  }
+
+  if (all)
+    {
+      [self pass: @"header-bar-autosave-strings" detail: detail];
+    }
+  else
+    {
+      [self fail: @"header-bar-autosave-strings" detail: detail];
     }
 }
 
@@ -17283,6 +17761,9 @@ QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarToolbarAutosave];
+  [self checkHeaderBarAutosaveCycles];
+  [self checkHeaderBarAutosaveModeChange];
+  [self checkHeaderBarAutosaveStrings];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
@@ -17421,6 +17902,9 @@ QuirkProbeTabStep (const NSUInteger at[3], const NSUInteger bar[3], const double
   [self checkHeaderBarToolbarItemClick];
   [self checkHeaderBarToolbarItemDrag];
   [self checkHeaderBarToolbarAutosave];
+  [self checkHeaderBarAutosaveCycles];
+  [self checkHeaderBarAutosaveModeChange];
+  [self checkHeaderBarAutosaveStrings];
   [self checkHeaderBarDocumentTitle];
   [self checkHeaderBarSubtitle];
   [self checkHeaderBarToolbarLive];
